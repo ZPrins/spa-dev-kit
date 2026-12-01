@@ -1,5 +1,6 @@
 {
   "name": "keep-warm",
   "version": "0.1.0",
-  "description": "Keeps an idle session's prompt cache from expiring by sending one small request after 50 minutes without one. Costs tokens while a session sits idle."
+  "description": "Keeps an idle session's prompt cache from expiring by sending one small request after 50 minutes without one. Costs tokens while a session sits idle.",
+  "license": "MIT"
 }

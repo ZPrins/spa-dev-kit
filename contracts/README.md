@@ -5,8 +5,7 @@ Postgres, written for the people and the coding agents who change it. Each one s
 **MUST**, **MUST NOT** or **SHOULD**, gives the reason, and says how a team could check it. Every
 MUST is mandatory. Every SHOULD is the default unless you write down why not.
 
-They were distilled from the contracts of one production application. The incidents quoted as
-"Lesson:" are real; the product, its customers and its code have been removed.
+The incidents quoted as "Lesson:" are real ones, with the identifying detail removed.
 
 ## Index
 

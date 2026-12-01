@@ -1,5 +1,6 @@
 {
   "name": "quiet-output",
   "version": "0.1.0",
-  "description": "Keeps the output of builds, installs and test runs out of the conversation: long output is saved to a log and only errors, warnings and the final summary are shown."
+  "description": "Keeps the output of builds, installs and test runs out of the conversation: long output is saved to a log and only errors, warnings and the final summary are shown.",
+  "license": "MIT"
 }

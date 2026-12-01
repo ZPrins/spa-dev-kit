@@ -1,5 +1,6 @@
 {
   "name": "adhd-mode",
   "version": "0.1.0",
-  "description": "Turns on the i-have-adhd output style at the start of every session: the next action first, numbered steps, state restated each turn, specific time estimates."
+  "description": "Turns on the i-have-adhd output style at the start of every session: the next action first, numbered steps, state restated each turn, specific time estimates.",
+  "license": "MIT"
 }

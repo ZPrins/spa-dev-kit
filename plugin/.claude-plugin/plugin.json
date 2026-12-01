@@ -1,5 +1,6 @@
 {
   "name": "dev-guards",
   "version": "0.1.0",
-  "description": "Claude Code guard hooks: shared-checkout git safety, data-store container safety, green-CI landing, and provenance on gh writes."
+  "description": "Claude Code guard hooks: shared-checkout git safety, data-store container safety, green-CI landing, and provenance on gh writes.",
+  "license": "MIT"
 }

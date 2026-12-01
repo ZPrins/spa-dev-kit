@@ -124,3 +124,8 @@ for f in land-checks land-record land-summary check-landing-reverts; do python3 
 python3 landing-panel/bin/test_snapshot.py
 claude plugin test ./landing-panel
 ```
+
+## Licence
+
+MIT; see [`LICENSE`](LICENSE). The `i-have-adhd` skill in [`personal/adhd-mode/`](personal/adhd-mode/)
+is by Ayoub Ghriss and carries its own MIT licence.
