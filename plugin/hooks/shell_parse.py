@@ -78,9 +78,46 @@ Self-test:
 """
 from __future__ import annotations
 
+import json
 import re
 import shlex
 import sys
+
+# The tools that run a shell command. On Windows, Claude Code has a `PowerShell` tool beside `Bash`
+# (the only one when Git Bash is not installed), and a guard that looks at `Bash` alone never sees it.
+SHELL_TOOLS = ("Bash", "PowerShell")
+
+
+def exe_name(token: str) -> str:
+    """The executable a command's first word names: `/usr/bin/git`, `C:\\Git\\cmd\\git.exe` and `git` are `git`."""
+    name = re.split(r"[/\\]", token)[-1]
+    return name[:-4] if name.lower().endswith(".exe") else name
+
+
+def read_payload() -> dict:
+    """The hook's JSON input, decoded as UTF-8 whatever the console's code page is (Windows); {} when unreadable."""
+    try:
+        payload = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))
+    except Exception:
+        return {}
+    return payload if isinstance(payload, dict) else {}
+
+
+def shell_command(payload: dict) -> str:
+    """The command a shell tool is about to run, in the form this module parses; "" for any other tool.
+
+    A PowerShell command is read with the same parser: `;`, `|`, `&&`, quotes and `$(...)` mean the same
+    for the plain commands the guards look for. Two spellings differ and are folded first: a backslash is
+    a path separator there, not an escape, and a backtick is the escape character (a line continuation
+    at the end of a line), not a command substitution. PowerShell's own ways to run a command
+    (`Invoke-Expression`, `Start-Process`, a script block) are NOT read: a stated gap.
+    """
+    if payload.get("tool_name") not in SHELL_TOOLS:
+        return ""
+    cmd = str((payload.get("tool_input") or {}).get("command") or "")
+    if payload.get("tool_name") == "PowerShell":
+        cmd = re.sub(r"`\r?\n", " ", cmd).replace("`", "").replace("\\", "/")
+    return cmd
 
 # `shlex(punctuation_chars=True)` emits these as tokens of their own; these are the ones that end one
 # command and begin another. `<` `>` are punctuation too, but they are redirections INSIDE a command.
@@ -283,7 +320,7 @@ def segments(cmd: str, is_target, override: str | None = None):
     """
     seen: set[tuple[tuple[str, ...], bool]] = set()
     for kind, toks, approved, nested in _walk(cmd, override, 0, False):
-        if kind != "command" or not is_target(toks[0].rsplit("/", 1)[-1]):
+        if kind != "command" or not is_target(exe_name(toks[0])):
             continue
         key = (tuple(toks), approved)
         if nested and key in seen:
@@ -361,7 +398,7 @@ def _unwrap(toks: list[str], override: str | None) -> tuple[list[str], bool]:
             approved = True
         toks = toks[1:]
     while toks:
-        exe = toks[0].rsplit("/", 1)[-1]
+        exe = exe_name(toks[0])
         if exe in PROCESS_WRAPPERS:
             value_flags = PROCESS_WRAPPERS[exe]
         elif exe in WRAPPERS and _shell_string(toks) is None:
@@ -383,7 +420,7 @@ def _shell_string(toks: list[str]) -> str | None:
     `bash script.sh -c x` the `-c` is the script's argument and bash runs the script. `eval` joins its
     arguments with spaces and runs the result, so `eval git stash` and `eval "git stash"` are the same.
     """
-    exe = toks[0].rsplit("/", 1)[-1]
+    exe = exe_name(toks[0])
     if exe == "eval":
         return " ".join(toks[1:])
     if exe not in SHELLS:

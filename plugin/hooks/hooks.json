@@ -2,37 +2,42 @@
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "Edit|Write|MultiEdit|Bash",
+        "matcher": "Edit|Write|MultiEdit|Bash|PowerShell",
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/rule-cards.py\"",
-            "timeout": 10
+            "shell": "bash",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run-python.sh\" open \"${CLAUDE_PLUGIN_ROOT}/hooks/rule-cards.py\"",
+            "timeout": 15
           }
         ]
       },
       {
-        "matcher": "Bash",
+        "matcher": "Bash|PowerShell",
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/git-shared-checkout-guard.py\"",
-            "timeout": 10
+            "shell": "bash",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run-python.sh\" closed \"${CLAUDE_PLUGIN_ROOT}/hooks/git-shared-checkout-guard.py\"",
+            "timeout": 15
           },
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/store-container-guard.py\"",
-            "timeout": 10
+            "shell": "bash",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run-python.sh\" closed \"${CLAUDE_PLUGIN_ROOT}/hooks/store-container-guard.py\"",
+            "timeout": 15
           },
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/ci-green-guard.py\"",
-            "timeout": 30
+            "shell": "bash",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run-python.sh\" closed \"${CLAUDE_PLUGIN_ROOT}/hooks/ci-green-guard.py\"",
+            "timeout": 35
           },
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/gh-provenance-guard.py\"",
-            "timeout": 10
+            "shell": "bash",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run-python.sh\" closed \"${CLAUDE_PLUGIN_ROOT}/hooks/gh-provenance-guard.py\"",
+            "timeout": 15
           }
         ]
       }

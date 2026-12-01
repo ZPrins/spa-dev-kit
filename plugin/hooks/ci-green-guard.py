@@ -62,7 +62,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from shell_parse import segments as shell_segments, strip_heredocs  # noqa: E402
+from shell_parse import exe_name, read_payload, shell_command, segments as shell_segments, strip_heredocs  # noqa: E402
 from kit_config import load as load_config  # noqa: E402
 
 CONFIG = load_config()
@@ -324,7 +324,7 @@ def check_push_main(gh):
 
 
 def classify(toks, gh):
-    exe = toks[0].rsplit("/", 1)[-1]
+    exe = exe_name(toks[0])
     if exe == "gh":
         number = pr_merge_number(toks)
         if number is None:
@@ -344,7 +344,7 @@ def classify(toks, gh):
 
 def verdict_for(cmd, gh_factory):
     for toks, approved in segments(cmd):
-        exe = toks[0].rsplit("/", 1)[-1]
+        exe = exe_name(toks[0])
         # Cheap pre-filter: only a merge or a push can reach GitHub at all.
         if exe == "gh" and pr_merge_number(toks) is None:
             continue
@@ -360,13 +360,8 @@ def verdict_for(cmd, gh_factory):
 
 
 def main():
-    try:
-        payload = json.load(sys.stdin)
-    except Exception:
-        return 0
-    if payload.get("tool_name") != "Bash":
-        return 0
-    cmd = str((payload.get("tool_input") or {}).get("command") or "")
+    payload = read_payload()
+    cmd = shell_command(payload)       # "" unless a shell tool (Bash, or PowerShell on Windows) is about to run
     if not cmd or not re.search(r"\b(git|gh)\b", cmd):
         return 0
     cwd = payload.get("cwd") or os.getcwd()

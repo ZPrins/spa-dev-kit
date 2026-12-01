@@ -101,7 +101,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from shell_parse import (  # noqa: E402
+from shell_parse import (
+    exe_name, read_payload, shell_command,   # noqa: E402
     flag_value, has_flag, heredoc_tags, segments as shell_segments, strip_heredocs,
 )
 
@@ -340,13 +341,8 @@ def verdict_for(cmd: str, cwd: str = ".") -> tuple[str, str] | None:
 
 
 def main() -> int:
-    try:
-        payload = json.load(sys.stdin)
-    except Exception:
-        return 0
-    if payload.get("tool_name") != "Bash":
-        return 0
-    cmd = str((payload.get("tool_input") or {}).get("command") or "")
+    payload = read_payload()
+    cmd = shell_command(payload)       # "" unless a shell tool (Bash, or PowerShell on Windows) is about to run
     if not cmd or not re.search(r"\bgh\b", cmd):
         return 0
     cwd = payload.get("cwd") or os.getcwd()

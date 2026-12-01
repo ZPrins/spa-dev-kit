@@ -53,7 +53,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from shell_parse import segments as shell_segments, strip_heredocs, unreadable  # noqa: E402
+from shell_parse import exe_name, read_payload, shell_command, segments as shell_segments, strip_heredocs, unreadable  # noqa: E402
 
 # A pathspec that resolves to the root of the tree, as a standalone token: `.` `./` `.//` `./.`.
 # Written once and shared, so closing a hole closes it for checkout, restore and add together.
@@ -220,13 +220,8 @@ def refusal(code):
 
 
 def main() -> int:
-    try:
-        payload = json.load(sys.stdin)
-    except Exception:
-        return 0
-    if payload.get("tool_name") != "Bash":
-        return 0
-    cmd = str((payload.get("tool_input") or {}).get("command") or "")
+    payload = read_payload()
+    cmd = shell_command(payload)       # "" unless a shell tool (Bash, or PowerShell on Windows) is about to run
     if not cmd:
         return 0
 

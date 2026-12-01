@@ -26,7 +26,9 @@ One Markdown file with a small header:
     - ...
 
   name      unique; a project card replaces the kit's card of the same name.
-  paths     optional regex, searched in the absolute path of the file an Edit / Write touches.
+  paths     optional regex, searched in the absolute path of the file an Edit / Write touches. Write
+            it with `/`: a Windows path (C:\\repo\\src\\pages\\Orders.tsx) is matched as
+            C:/repo/src/pages/Orders.tsx.
   commands  optional regex, searched in a Bash command.
   body      what the agent is told. A project card with an empty body switches that card off.
 
@@ -152,12 +154,15 @@ def matching(cards: list[dict], file_path: str, command: str) -> list[dict]:
 
 def main() -> int:
     try:
-        payload = json.load(sys.stdin)
+        payload = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))   # UTF-8 on every platform
     except Exception:
+        return 0
+    if not isinstance(payload, dict):
         return 0
     tool_input = payload.get("tool_input") or {}
     session_id = str(payload.get("session_id", "nosession"))
-    file_path = str(tool_input.get("file_path") or tool_input.get("notebook_path") or "")
+    # One spelling of a path for every card: Windows hands over backslashes.
+    file_path = str(tool_input.get("file_path") or tool_input.get("notebook_path") or "").replace("\\", "/")
     command = str(tool_input.get("command") or "")
     if not file_path and not command:
         return 0

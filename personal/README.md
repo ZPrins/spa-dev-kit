@@ -11,6 +11,10 @@ personal preferences, not project rules, so nothing else in the kit depends on t
 
 All three need the marketplace first: `/plugin marketplace add ZPrins/spa-dev-kit`.
 
+All three work on Linux, macOS and Windows. On Windows `quiet-output` and `adhd-mode` need Git for
+Windows and Python 3 ([details](../README.md#windows)); `quiet-output` only rewrites commands run through
+the `Bash` tool.
+
 `quiet-output` keeps its logs for two days under the system temp folder (`claude-quiet/`); set
 `CLAUDE_QUIET_LOG_DIR` to move them.
 

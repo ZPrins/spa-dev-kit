@@ -316,7 +316,7 @@ def filter_mode(path: str, rc: str, label: str) -> int:
 
 def hook_mode() -> int:
     try:
-        payload = json.load(sys.stdin)
+        payload = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))   # UTF-8 on every platform
     except Exception:
         return 0
     if payload.get("tool_name") != "Bash":

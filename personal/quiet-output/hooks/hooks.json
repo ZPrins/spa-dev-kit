@@ -4,7 +4,13 @@
       {
         "matcher": "Bash",
         "hooks": [
-          { "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/quiet-noisy-commands.py\"", "timeout": 10, "statusMessage": "Checking command for noisy output" }
+          {
+            "type": "command",
+            "shell": "bash",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run-python.sh\" open \"${CLAUDE_PLUGIN_ROOT}/hooks/quiet-noisy-commands.py\"",
+            "timeout": 15,
+            "statusMessage": "Checking command for noisy output"
+          }
         ]
       }
     ]

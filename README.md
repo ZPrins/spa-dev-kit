@@ -27,7 +27,8 @@ does not install the plugins: those are added from inside Claude Code, below.
 
 ## Install the guard hooks
 
-Requires Python 3.9+ and, for two of the guards, the `gh` CLI.
+Requires Python 3.9+ and, for two of the guards, the `gh` CLI. Linux, macOS and Windows; on Windows
+see [Windows](#windows) first.
 
 1. In Claude Code, add this repository as a plugin marketplace (you need read access to it):
    `/plugin marketplace add ZPrins/spa-dev-kit`
@@ -113,6 +114,41 @@ To watch the train from inside Claude Code, add the panel:
 `vercel-labs/skills` (code review, test-driven development, bug diagnosis, grilling a plan, writing a
 spec and tickets). The kit does not copy them; restore them into a repository that has the lock file
 with `npx skills install`.
+
+## Windows
+
+| Part | Native Windows |
+|---|---|
+| `dev-guards` (guards and rule cards), `quiet-output`, `adhd-mode`, `keep-warm` | Yes |
+| Contracts, `install.sh` (run it in Git Bash) | Yes |
+| Landing train and its panel | No. They need Linux: run them in WSL or in a Linux container |
+
+Windows needs two things on the machine where Claude Code runs:
+
+1. **Git for Windows.** Claude Code runs hooks in Git Bash, and the plugins start through it.
+2. **Python 3.9 or newer on `PATH`**, under any of the names `python3`, `python` or `py`.
+
+What the plugins do differently there:
+
+- The guards also read commands the agent runs through the `PowerShell` tool, not only `Bash`. They
+  read the plain forms (`git stash`, `docker compose down -v`, `git push origin main`, `gh pr merge`).
+  PowerShell's own ways to run a command (`Invoke-Expression`, `Start-Process`, a script block) are
+  not read.
+- If no Python can be found, the four guards **block the command and say why** instead of going
+  quiet. The rule cards and the add-ons stay out of the way.
+- Rule cards match Windows paths (`C:\repo\src\pages\Orders.tsx`) as they match Linux ones.
+
+The Windows behaviour was built from Claude Code's documentation and tested on Linux with the Windows
+conditions simulated (no `python3`, a `python3` that only prints "Python was not found", PowerShell
+payloads, backslash paths). It has not yet been run on a Windows machine. To check one, in Git Bash
+from a clone of this repository:
+
+```
+python -m unittest discover -s plugin/hooks/tests
+bash plugin/hooks/run-python.sh open plugin/hooks/rule-cards.py --list
+```
+
+The first should end in `OK`; the second should list 12 cards.
 
 ## Run the tests
 

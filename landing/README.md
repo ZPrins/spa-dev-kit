@@ -91,6 +91,8 @@ landed last reverts first.
 ## Set it up in a repository
 
 Requires bash 4.3+, git 2.31+, Python 3.9+, `flock`, and the `gh` CLI unless hosted CI is turned off.
+Linux only (it uses `flock` and `/proc`): on Windows, run it inside WSL or a Linux container that has the
+repository and the build tools.
 
 1. Copy this folder to `scripts/landing/` in your repository (or run the kit's `install.sh`).
 2. Edit `scripts/landing/gates.conf`: one line per gate, `name | quick or full | paths | command`.

@@ -144,6 +144,12 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(0, rc)
         self.assertIn("Money is decimal", context_of(out))
 
+    def test_a_windows_path_fires_the_same_cards(self):
+        self.card("billing.md", "---\nname: billing\npaths: /Billing/\n---\nMoney is decimal, never double.\n")
+        self.assertIn("Money is decimal", context_of(self.edit("C:\\repo\\backend\\Billing\\Invoice.cs")[1]))
+        self.assertIn("Contract 08", context_of(self.edit("C:\\repo\\frontend\\src\\pages\\Orders.tsx")[1]))
+        self.assertIn("Contract 07", context_of(self.edit("D:\\work\\app\\backend\\Migrations\\20260101120000_AddOrders.cs")[1]))
+
     def test_a_card_is_delivered_once_per_session(self):
         self.card("billing.md", "---\nname: billing\npaths: /Billing/\n---\nMoney is decimal, never double.\n")
         session = uuid.uuid4().hex

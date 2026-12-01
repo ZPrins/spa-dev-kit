@@ -47,7 +47,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from shell_parse import segments as shell_segments, strip_heredocs  # noqa: E402
+from shell_parse import exe_name, read_payload, shell_command, segments as shell_segments, strip_heredocs  # noqa: E402
 from kit_config import load as load_config  # noqa: E402
 
 CONFIG = load_config()
@@ -108,7 +108,7 @@ def split_args(rest):
 
 def classify(toks):
     """-> (decision, reason) or None. decision is 'ask' or 'deny'."""
-    exe = toks[0].rsplit("/", 1)[-1]
+    exe = exe_name(toks[0])
 
     # Before the --dry-run exemption: a dry run still reads the live stack, and with --stop-services stops it.
     if RESTORE_SCRIPTS and exe.endswith(RESTORE_SCRIPTS):
@@ -224,13 +224,8 @@ def classify(toks):
 
 
 def main():
-    try:
-        payload = json.load(sys.stdin)
-    except Exception:
-        return 0
-    if payload.get("tool_name") != "Bash":
-        return 0
-    cmd = str((payload.get("tool_input") or {}).get("command") or "")
+    payload = read_payload()
+    cmd = shell_command(payload)       # "" unless a shell tool (Bash, or PowerShell on Windows) is about to run
     if not cmd:
         return 0
 
