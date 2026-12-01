@@ -119,6 +119,32 @@ def fake_gh_api(runs):
     return gh_json
 
 
+class OtherRepositoryTests(unittest.TestCase):
+    """`git -C <dir> push` is judged on the repository in <dir>, not on the one the session started in."""
+
+    def test_a_push_from_another_checkout_asks_about_that_repository(self):
+        import subprocess
+        import tempfile
+        with tempfile.TemporaryDirectory() as other:
+            subprocess.run(["git", "init", "-q", other], check=True)
+            subprocess.run(["git", "-C", other, "remote", "add", "origin", "https://github.com/someone/other-repo.git"], check=True)
+            asked = []
+
+            class Session:
+                cwd, repo = ".", "acme/app"
+
+                def main_runs(self):
+                    asked.append(self.repo)
+                    return [run("failure")]
+
+                def current_branch(self):
+                    return "feature"
+
+            verdict = guard.verdict_for(f"git -C {other} push origin main", lambda: Session())
+        self.assertEqual(["someone/other-repo"], asked)
+        self.assertEqual("deny", verdict[0])
+
+
 class MainRunPopulationTests(unittest.TestCase):
     """A push to `main` is judged on push runs of the CI workflow, and no others."""
 

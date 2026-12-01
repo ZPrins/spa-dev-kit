@@ -334,7 +334,9 @@ def classify(toks, gh):
     if sub != "push":
         return None
     if cwd:
+        # `git -C <dir> push`: the push is from that repository, so its CI decides, not the session's.
         gh.cwd = cwd
+        gh.repo = repo_slug(cwd)
     if not push_targets_main(rest, gh.current_branch):
         return None
     return check_push_main(gh)
