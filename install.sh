@@ -81,6 +81,7 @@ Next:
   4. In Claude Code, add the plugins:
        /plugin marketplace add ZPrins/spa-dev-kit
        /plugin install dev-guards@spa-dev-kit
-     Optional: /plugin install quiet-output@spa-dev-kit   /plugin install adhd-mode@spa-dev-kit
+     Optional: /plugin install land-train-panel@spa-dev-kit   (a live panel of the landing train)
+               /plugin install quiet-output@spa-dev-kit   /plugin install adhd-mode@spa-dev-kit
   5. Review what was written (git status), then commit it.
 EOF

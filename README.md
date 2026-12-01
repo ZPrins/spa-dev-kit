@@ -7,6 +7,7 @@ Claude Code: guard hooks, a landing train, and engineering contracts.
 |---|---|---|
 | Guard hooks and rule cards (Claude Code plugin) | [`plugin/`](plugin/) | ready |
 | Landing train | [`landing/`](landing/README.md) | ready |
+| Landing train panel (a plugin) | [`landing-panel/`](landing-panel/README.md) | ready |
 | Engineering contracts | [`contracts/`](contracts/README.md) | ready |
 | Optional add-ons (two plugins) | [`personal/`](personal/README.md) | ready |
 | Third-party skills | [`skills-lock.json`](skills-lock.json) | ready |
@@ -103,6 +104,9 @@ design, observability, API design, security, tenancy, edge and gateway.
 [`landing/README.md`](landing/README.md) has the policy, the steps and the settings
 (`land_main_ci`, `land_train_cap`, `generated_files`, read from the same `.claude/dev-kit.json`).
 
+To watch the train from inside Claude Code, add the panel:
+`/plugin install land-train-panel@spa-dev-kit` ([what it shows](landing-panel/README.md)).
+
 ## Third-party skills
 
 [`skills-lock.json`](skills-lock.json) pins eleven skills from `mattpocock/skills` and
@@ -117,4 +121,6 @@ python3 -m unittest discover -s plugin/hooks/tests
 for f in ci-green-guard gh-provenance-guard provenance shell_parse; do python3 plugin/hooks/$f.py --selftest | tail -1; done
 bash landing/check-land-train.sh
 for f in land-checks land-record land-summary check-landing-reverts; do python3 landing/$f.py --selftest | tail -1; done
+python3 landing-panel/bin/test_snapshot.py
+claude plugin test ./landing-panel
 ```

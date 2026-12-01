@@ -10,6 +10,11 @@
       "description": "Guard hooks that stop an agent before a destructive git, docker, push or gh command, and rule cards that hand it the matching engineering contract."
     },
     {
+      "name": "land-train-panel",
+      "source": "./landing-panel",
+      "description": "Optional: a live panel of the repository's landing train: the queue, the running train's gates, what was refused and why."
+    },
+    {
       "name": "quiet-output",
       "source": "./personal/quiet-output",
       "description": "Optional: keeps long build, install and test output out of the conversation, showing errors and the summary."

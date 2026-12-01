@@ -1,0 +1,51 @@
+# Landing train panel
+
+A live panel, beside the chat, of the landing train of the repository your Claude Code session is
+working in. It answers "where is my branch?" without reading a log.
+
+| It shows | From |
+|---|---|
+| Who is checking before the queue, who is queued, who rides the running train | the queue entries and land.sh's record of each train |
+| Each gate of the running train: running, passed, failed, time so far against its usual time | the `[gates]` lines `gates.sh` prints |
+| A red train being split: who is under suspicion, a blame run and why | the same record |
+| What needs fixing: each refused branch, its failed gates, failing tests and the next step | the refusal summary land.sh wrote |
+| The last landings | land.sh's history |
+| Whether `main`'s hosted CI is green (a red one blocks every landing) | `gh`, at most once a minute |
+| Load and memory on the host, and how many gate runs are under way | `/proc` |
+
+It reads only what the landing train writes down, so it never guesses. It reads; it changes nothing.
+
+## Install
+
+It needs the landing train in the repository ([`../landing/`](../landing/README.md)) and Python 3.9+.
+
+```
+/plugin marketplace add ZPrins/spa-dev-kit
+/plugin install land-train-panel@spa-dev-kit
+```
+
+## Use
+
+- The pane opens by itself the first time someone is landing in the repository: a check before the
+  queue, a queued branch or a running train. Close it when you like.
+- `/landing-train` opens it by hand.
+- In a repository with no `scripts/landing/land.sh` it stays closed and asks the host almost nothing.
+- The status line shows the running train and how many are waiting.
+- A toast appears when a branch leaves the queue, when a train goes red, and when a branch is refused.
+
+Each session that has the plugin polls every 3 seconds; one poll takes about 30 ms.
+
+## Limits
+
+- Linux only: it reads `/proc` to tell which landings are alive.
+- One host: the queue lives in `/tmp` on the machine that lands, so the panel shows that machine's train.
+- A gate's usual time is the median of its last five runs on this host; until a gate has run once,
+  its bar has no scale.
+- A train that ended green leaves no gate rows: land.sh deletes a green train's log.
+
+## Test it
+
+```
+python3 landing-panel/bin/test_snapshot.py
+claude plugin test ./landing-panel
+```
