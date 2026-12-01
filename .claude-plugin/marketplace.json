@@ -1,11 +1,26 @@
 {
   "name": "spa-dev-kit",
-  "owner": { "name": "ZPrins" },
+  "owner": {
+    "name": "ZPrins"
+  },
   "plugins": [
     {
       "name": "dev-guards",
       "source": "./plugin",
-      "description": "Guard hooks that stop an agent before a destructive git, docker, push or gh command."
+      "description": "Guard hooks that stop an agent before a destructive git, docker, push or gh command, and rule cards that hand it the matching engineering contract."
+    },
+    {
+      "name": "quiet-output",
+      "source": "./personal/quiet-output",
+      "description": "Optional: keeps long build, install and test output out of the conversation, showing errors and the summary."
+    },
+    {
+      "name": "adhd-mode",
+      "source": "./personal/adhd-mode",
+      "description": "Optional: an output style for readers with ADHD, switched on at the start of every session."
     }
-  ]
+  ],
+  "metadata": {
+    "description": "Guard hooks, rule cards and optional personal add-ons for teams building React + ASP.NET Core + Postgres apps with Claude Code."
+  }
 }

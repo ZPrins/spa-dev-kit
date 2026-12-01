@@ -8,7 +8,21 @@ Claude Code: guard hooks, a landing train, and engineering contracts.
 | Guard hooks and rule cards (Claude Code plugin) | [`plugin/`](plugin/) | ready |
 | Landing train | [`landing/`](landing/README.md) | ready |
 | Engineering contracts | [`contracts/`](contracts/README.md) | ready |
-| Optional personal setup | `personal/` | in progress |
+| Optional add-ons (two plugins) | [`personal/`](personal/README.md) | ready |
+| Third-party skills | [`skills-lock.json`](skills-lock.json) | ready |
+
+## Quick start
+
+```
+git clone https://github.com/ZPrins/spa-dev-kit.git
+bash spa-dev-kit/install.sh /path/to/your/repository
+```
+
+That copies the landing train to `scripts/landing/`, the contracts to `docs/contracts/`, a starter
+`CLAUDE.md`, the list of third-party skills and a settings file into your repository, skips any file
+you already have that differs, and prints the remaining steps. It does not commit or push, and it
+does not install the plugins: those are added from inside Claude Code, below.
+`bash spa-dev-kit/install.sh --help` lists the parts you can install one at a time.
 
 ## Install the guard hooks
 
@@ -85,9 +99,16 @@ design, observability, API design, security, tenancy, edge and gateway.
 
 ## Set up the landing train
 
-Copy [`landing/`](landing/) to `scripts/landing/` in your repository and edit `gates.conf`.
+`install.sh` copies [`landing/`](landing/) to `scripts/landing/` in your repository; then edit `gates.conf`.
 [`landing/README.md`](landing/README.md) has the policy, the steps and the settings
 (`land_main_ci`, `land_train_cap`, `generated_files`, read from the same `.claude/dev-kit.json`).
+
+## Third-party skills
+
+[`skills-lock.json`](skills-lock.json) pins eleven skills from `mattpocock/skills` and
+`vercel-labs/skills` (code review, test-driven development, bug diagnosis, grilling a plan, writing a
+spec and tickets). The kit does not copy them; restore them into a repository that has the lock file
+with `npx skills install`.
 
 ## Run the tests
 
