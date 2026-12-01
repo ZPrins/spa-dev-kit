@@ -1,0 +1,5 @@
+# Every script here is run by bash or Python, on Linux and on Windows (Git Bash). A checkout with
+# Windows line endings breaks a bash script at its first line, so line endings are LF everywhere,
+# whatever `core.autocrlf` says on the machine that clones this.
+* text=auto eol=lf
+*.png binary

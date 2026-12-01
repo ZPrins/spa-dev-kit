@@ -1,0 +1,74 @@
+name: CI
+
+# The kit's own tests, on Linux and on Windows. Windows is the reason this exists: nothing here can
+# be run on Windows by hand from the machine the kit is developed on.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  plugins:
+    name: plugins (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash          # Git Bash on Windows: what Claude Code runs hooks in
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: What this machine has
+        run: |
+          uname -a
+          bash --version | head -1
+          for c in python3 python py; do printf '%s: ' "$c"; command -v "$c" || echo none; done
+          git --version
+      - name: Hook unit tests
+        run: python -m unittest discover -s plugin/hooks/tests
+      - name: Hook self-tests
+        run: |
+          for f in ci-green-guard gh-provenance-guard provenance shell_parse; do
+            python "plugin/hooks/$f.py" --selftest | tail -1
+          done
+      - name: The launcher finds a Python and the cards load
+        run: |
+          bash plugin/hooks/run-python.sh open plugin/hooks/rule-cards.py --list | tee cards.txt
+          grep -q '^12 card(s) in force' cards.txt
+      - name: A guard run the way hooks.json runs it
+        env:
+          CLAUDE_PLUGIN_ROOT: ${{ github.workspace }}/plugin
+        run: |
+          out="$(echo '{"tool_name":"Bash","tool_input":{"command":"git stash"}}' |
+            bash "${CLAUDE_PLUGIN_ROOT}/hooks/run-python.sh" closed "${CLAUDE_PLUGIN_ROOT}/hooks/git-shared-checkout-guard.py")"
+          echo "$out"
+          grep -q '"permissionDecision": "deny"' <<<"$out"
+      - name: adhd-mode start-up hook
+        run: bash personal/adhd-mode/hooks/run-python.sh open personal/adhd-mode/hooks/session_start.py | head -2 | grep -q 'ADHD mode is ON'
+
+  landing:
+    name: landing train (ubuntu-latest)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Helper self-tests
+        run: |
+          for f in land-checks land-record land-summary check-landing-reverts; do
+            python3 "landing/$f.py" --selftest | tail -1
+          done
+      - name: Landing train self-test
+        run: bash landing/check-land-train.sh
+      - name: Panel data reader
+        run: python3 landing-panel/bin/test_snapshot.py
