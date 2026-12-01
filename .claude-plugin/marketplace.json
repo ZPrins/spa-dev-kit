@@ -23,6 +23,11 @@
       "name": "adhd-mode",
       "source": "./personal/adhd-mode",
       "description": "Optional: an output style for readers with ADHD, switched on at the start of every session."
+    },
+    {
+      "name": "keep-warm",
+      "source": "./personal/keep-warm",
+      "description": "Optional, costs tokens: keeps an idle session's prompt cache from expiring with one small request after 50 minutes without one."
     }
   ],
   "metadata": {

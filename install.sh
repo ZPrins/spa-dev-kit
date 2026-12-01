@@ -83,5 +83,6 @@ Next:
        /plugin install dev-guards@spa-dev-kit
      Optional: /plugin install land-train-panel@spa-dev-kit   (a live panel of the landing train)
                /plugin install quiet-output@spa-dev-kit   /plugin install adhd-mode@spa-dev-kit
+               /plugin install keep-warm@spa-dev-kit   (costs tokens while a session idles)
   5. Review what was written (git status), then commit it.
 EOF

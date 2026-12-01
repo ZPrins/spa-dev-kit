@@ -9,7 +9,7 @@ Claude Code: guard hooks, a landing train, and engineering contracts.
 | Landing train | [`landing/`](landing/README.md) | ready |
 | Landing train panel (a plugin) | [`landing-panel/`](landing-panel/README.md) | ready |
 | Engineering contracts | [`contracts/`](contracts/README.md) | ready |
-| Optional add-ons (two plugins) | [`personal/`](personal/README.md) | ready |
+| Optional add-ons (three plugins) | [`personal/`](personal/README.md) | ready |
 | Third-party skills | [`skills-lock.json`](skills-lock.json) | ready |
 
 ## Quick start
