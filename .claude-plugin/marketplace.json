@@ -1,0 +1,11 @@
+{
+  "name": "spa-dev-kit",
+  "owner": { "name": "ZPrins" },
+  "plugins": [
+    {
+      "name": "dev-guards",
+      "source": "./plugin",
+      "description": "Guard hooks that stop an agent before a destructive git, docker, push or gh command."
+    }
+  ]
+}

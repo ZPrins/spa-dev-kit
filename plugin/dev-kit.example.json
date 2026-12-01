@@ -1,0 +1,12 @@
+{
+  "main_branch": "main",
+  "repo": "",
+  "ci_workflow": ".github/workflows/ci.yml",
+  "pr_body_workflow": "",
+  "land_command": "bash scripts/land.sh",
+  "store_services": ["postgres", "timescale"],
+  "deploy_scripts": ["deploy.sh"],
+  "restore_scripts": ["restore.sh"],
+  "owner_login": "",
+  "gated_label": "ready-for-agent"
+}
