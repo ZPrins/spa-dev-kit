@@ -5,9 +5,9 @@ Claude Code: guard hooks, a landing train, and engineering contracts.
 
 | Part | Folder | Status |
 |---|---|---|
-| Guard hooks (Claude Code plugin) | [`plugin/`](plugin/) | ready |
+| Guard hooks and rule cards (Claude Code plugin) | [`plugin/`](plugin/) | ready |
 | Landing train | [`landing/`](landing/README.md) | ready |
-| Engineering contracts | `contracts/` | in progress |
+| Engineering contracts | [`contracts/`](contracts/README.md) | ready |
 | Optional personal setup | `personal/` | in progress |
 
 ## Install the guard hooks
@@ -33,6 +33,39 @@ A refusal names the reason and what to do instead. Each guard has a one-shot ove
 (`KIT_STORE_OPS_APPROVED=1`, `KIT_CI_RED_APPROVED=1`, `KIT_PROVENANCE_APPROVED=1`) that only the
 user may authorise, in their own message. The header of each file in
 [`plugin/hooks/`](plugin/hooks/) explains why the guard exists and what it deliberately does not cover.
+
+## Rule cards
+
+A rule in a document is read by about one agent session in ten. A rule card is a short version of a
+contract that the plugin hands to the agent at the moment it edits a matching file or runs a
+matching command, once per session.
+
+| Card | Fires on | Contract |
+|---|---|---|
+| `ui-page` | A page under `pages/` | 08 |
+| `api-endpoint` | A controller, endpoint, DTO or the frontend API client | 10 |
+| `migration` | A migration file | 07 |
+| `database-query` | A repository, query, read model or `.sql` file | 05 |
+| `writing-tests` | A test file | 04 |
+| `verification` | `dotnet test`, `vitest`, `playwright test`, `npm test`, `gates.sh` | 04 |
+| `security` | Authentication, session, token, upload code; `Program.cs`; `appsettings*.json` | 11 |
+| `tenancy-scope` | Tenant, company, organisation or workspace code | 12 |
+| `background-work` | A job, worker or hosted service | 05, 06 |
+| `gateway` | An nginx config, a compose file, a Dockerfile | 13 |
+| `observability` | Metrics, telemetry, health and logging code | 09 |
+| `landing` | `land.sh`, `git commit`, `git push`, `gh pr merge` | 03 |
+
+The cards point at `docs/contracts/`, so copy [`contracts/`](contracts/) there. To change a card for
+your project, put a file with the same `name` in `.claude/rule-cards/`; an empty body switches the
+card off, and a new name adds a card. `python3 plugin/hooks/rule-cards.py --list` shows what is in
+force. The header of [`plugin/hooks/rule-cards.py`](plugin/hooks/rule-cards.py) has the format.
+
+## Engineering contracts
+
+Thirteen contracts for a React + ASP.NET Core + Postgres single-page app, numbered 01 to 13:
+charter, conventions, workflow, testing, performance, architecture, data and migrations, UI page
+design, observability, API design, security, tenancy, edge and gateway.
+[`contracts/README.md`](contracts/README.md) has the index, which contract wins, and how to adopt them.
 
 ## Settings
 
