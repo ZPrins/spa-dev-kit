@@ -3,10 +3,25 @@
   "repo": "",
   "ci_workflow": ".github/workflows/ci.yml",
   "pr_body_workflow": "",
-  "land_command": "bash scripts/land.sh",
-  "store_services": ["postgres", "timescale"],
-  "deploy_scripts": ["deploy.sh"],
-  "restore_scripts": ["restore.sh"],
+  "land_command": "bash scripts/landing/land.sh",
+  "store_services": [
+    "postgres",
+    "timescale"
+  ],
+  "deploy_scripts": [
+    "deploy.sh"
+  ],
+  "restore_scripts": [
+    "restore.sh"
+  ],
   "owner_login": "",
-  "gated_label": "ready-for-agent"
+  "gated_label": "ready-for-agent",
+  "land_main_ci": true,
+  "land_train_cap": 6,
+  "generated_files": [
+    "*/openapi/*.json",
+    "*/types/api/*.d.ts",
+    "*.g.cs",
+    "*ModelSnapshot.cs"
+  ]
 }

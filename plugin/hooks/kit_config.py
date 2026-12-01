@@ -31,7 +31,7 @@ DEFAULTS = {
     # An optional second workflow that must also be green before a PR merge (a PR-description gate).
     "pr_body_workflow": "",
     # What the CI guard tells an agent to use instead of a push to main typed by hand.
-    "land_command": "bash scripts/land.sh",
+    "land_command": "bash scripts/landing/land.sh",
     # A docker service, container or volume whose name contains one of these is a data store.
     "store_services": ["postgres", "timescale", "pgsql", "clickhouse", "mysql", "mariadb", "mongo",
                        "mssql", "sqlserver"],

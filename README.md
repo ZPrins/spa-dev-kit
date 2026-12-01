@@ -6,7 +6,7 @@ Claude Code: guard hooks, a landing train, and engineering contracts.
 | Part | Folder | Status |
 |---|---|---|
 | Guard hooks (Claude Code plugin) | [`plugin/`](plugin/) | ready |
-| Landing train | `landing/` | in progress |
+| Landing train | [`landing/`](landing/README.md) | ready |
 | Engineering contracts | `contracts/` | in progress |
 | Optional personal setup | `personal/` | in progress |
 
@@ -44,15 +44,23 @@ user may authorise, in their own message. The header of each file in
 | `repo` | from `git remote` | `owner/name` on GitHub |
 | `ci_workflow` | `.github/workflows/ci.yml` | The workflow whose conclusion counts as CI |
 | `pr_body_workflow` | none | A second workflow that must be green before a PR merge |
-| `land_command` | `bash scripts/land.sh` | What an agent is told to use instead of a hand-typed push |
+| `land_command` | `bash scripts/landing/land.sh` | What an agent is told to use instead of a hand-typed push |
 | `store_services` | common database names | Name fragments that mark a container or volume as a data store |
 | `deploy_scripts`, `restore_scripts` | `deploy.sh`, `restore.sh` | Scripts that restart the running stack |
 | `owner_login` | none | GitHub login that counts as "the owner" in a provenance line |
 | `gated_label` | `ready-for-agent` | A label only the owner may apply; empty gates none |
+
+## Set up the landing train
+
+Copy [`landing/`](landing/) to `scripts/landing/` in your repository and edit `gates.conf`.
+[`landing/README.md`](landing/README.md) has the policy, the steps and the settings
+(`land_main_ci`, `land_train_cap`, `generated_files`, read from the same `.claude/dev-kit.json`).
 
 ## Run the tests
 
 ```
 python3 -m unittest discover -s plugin/hooks/tests
 for f in ci-green-guard gh-provenance-guard provenance shell_parse; do python3 plugin/hooks/$f.py --selftest | tail -1; done
+bash landing/check-land-train.sh
+for f in land-checks land-record land-summary check-landing-reverts; do python3 landing/$f.py --selftest | tail -1; done
 ```
