@@ -36,15 +36,18 @@ jobs:
       - name: Hook unit tests
         run: python -m unittest discover -s plugin/hooks/tests
       - name: Hook self-tests
+        if: ${{ !cancelled() }}
         run: |
           for f in ci-green-guard gh-provenance-guard provenance shell_parse; do
             python "plugin/hooks/$f.py" --selftest | tail -1
           done
       - name: The launcher finds a Python and the cards load
+        if: ${{ !cancelled() }}
         run: |
           bash plugin/hooks/run-python.sh open plugin/hooks/rule-cards.py --list | tee cards.txt
           grep -q '^12 card(s) in force' cards.txt
       - name: A guard run the way hooks.json runs it
+        if: ${{ !cancelled() }}
         env:
           CLAUDE_PLUGIN_ROOT: ${{ github.workspace }}/plugin
         run: |
@@ -53,6 +56,7 @@ jobs:
           echo "$out"
           grep -q '"permissionDecision": "deny"' <<<"$out"
       - name: adhd-mode start-up hook
+        if: ${{ !cancelled() }}
         run: bash personal/adhd-mode/hooks/run-python.sh open personal/adhd-mode/hooks/session_start.py | head -2 | grep -q 'ADHD mode is ON'
 
   landing:

@@ -140,7 +140,9 @@ class OtherRepositoryTests(unittest.TestCase):
                 def current_branch(self):
                     return "feature"
 
-            verdict = guard.verdict_for(f"git -C {other} push origin main", lambda: Session())
+            # Forward slashes: a Windows path typed into bash with backslashes is not the path any more.
+            where = other.replace("\\", "/")
+            verdict = guard.verdict_for(f"git -C {where} push origin main", lambda: Session())
         self.assertEqual(["someone/other-repo"], asked)
         self.assertEqual("deny", verdict[0])
 

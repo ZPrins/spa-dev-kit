@@ -80,13 +80,17 @@ class LauncherTests(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
+    # A stand-in program is a shell script. `/bin/sh` and forward slashes, so that it is the same file on
+    # Windows, where Git Bash runs it and `C:\\...` in a script would lose its backslashes.
+    PYTHON = sys.executable.replace("\\", "/")
+
     def script(self, name, body):
         path = self.bin / name
-        path.write_text("#!" + BASH + "\n" + body + "\n")
+        path.write_bytes(("#!/bin/sh\n" + body + "\n").encode())
         path.chmod(path.stat().st_mode | stat.S_IEXEC)
 
     def real_python_as(self, name):
-        self.script(name, f'exec "{sys.executable}" "$@"')
+        self.script(name, f'exec "{self.PYTHON}" "$@"')
 
     def launch(self, mode, command="docker compose down -v"):
         payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": command}})
@@ -105,7 +109,7 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual("deny", json.loads(out.stdout)["hookSpecificOutput"]["permissionDecision"])
 
     def test_it_uses_the_py_launcher_last(self):
-        self.script("py", f'[ "$1" = "-3" ] && shift; exec "{sys.executable}" "$@"')
+        self.script("py", f'[ "$1" = "-3" ] && shift; exec "{self.PYTHON}" "$@"')
         out = self.launch("closed")
         self.assertEqual("deny", json.loads(out.stdout)["hookSpecificOutput"]["permissionDecision"])
 
