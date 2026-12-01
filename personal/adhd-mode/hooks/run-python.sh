@@ -17,6 +17,8 @@
 
 mode="${1:-open}"
 shift
+# UTF-8 for everything the hook reads and prints, whatever the Windows console code page is.
+export PYTHONUTF8=1
 for candidate in python3 python "py -3"; do
   # shellcheck disable=SC2086 # `py -3` is two words on purpose
   if $candidate -c 'import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)' >/dev/null 2>&1; then

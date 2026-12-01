@@ -60,19 +60,50 @@ jobs:
         run: bash personal/adhd-mode/hooks/run-python.sh open personal/adhd-mode/hooks/session_start.py | head -2 | grep -q 'ADHD mode is ON'
 
   landing:
-    name: landing train (ubuntu-latest)
+    name: landing train (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash          # Git Bash on Windows
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: The lock that replaces flock and /proc
+        run: python landing/land-lock.py --selftest
+      - name: Helper self-tests
+        if: ${{ !cancelled() }}
+        run: |
+          for f in land-checks land-record land-summary check-landing-reverts; do
+            python "landing/$f.py" --selftest | tail -1
+          done
+      - name: Landing train self-test
+        if: ${{ !cancelled() }}
+        run: bash landing/check-land-train.sh
+      - name: Gate runner on a throwaway repository
+        if: ${{ !cancelled() }}
+        run: |
+          d="$(mktemp -d)" && cd "$d" && git init -q -b main . && mkdir -p scripts/landing
+          cp "$GITHUB_WORKSPACE"/landing/gates.sh scripts/landing/
+          printf 'green | quick | docs/ | echo fine\nred | full | src/ | echo broken; exit 3\n' > scripts/landing/gates.conf
+          bash scripts/landing/gates.sh --quick | tee quick.txt
+          grep -q 'finished green: pass' quick.txt
+          if bash scripts/landing/gates.sh > full.txt 2>&1; then echo "a red gate passed"; exit 1; fi
+          cat full.txt
+          grep -q 'finished red: FAIL' full.txt
+
+  panel:
+    name: panel data reader (ubuntu-latest)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Helper self-tests
-        run: |
-          for f in land-checks land-record land-summary check-landing-reverts; do
-            python3 "landing/$f.py" --selftest | tail -1
-          done
-      - name: Landing train self-test
-        run: bash landing/check-land-train.sh
-      - name: Panel data reader
-        run: python3 landing-panel/bin/test_snapshot.py
+      - run: python3 landing-panel/bin/test_snapshot.py

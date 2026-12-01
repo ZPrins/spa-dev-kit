@@ -21,6 +21,11 @@
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=land-env.sh
+. "$HERE/land-env.sh"       # python3 and `native` paths, the same on Linux and in Git Bash on Windows
+HERE="$(native "$HERE")"
+LAND_LOCK_PY="$HERE/land-lock.py"
+LAND_ENV="$HERE/land-env.sh"
 LAND_SH="${LAND_SH_UNDER_TEST:-$HERE/land.sh}"
 LAND_BLAME="${LAND_BLAME_UNDER_TEST:-$HERE/land-blame.py}"
 LAND_RECORD="${LAND_RECORD_UNDER_TEST:-$HERE/land-record.py}"
@@ -29,7 +34,7 @@ LAND_SUMMARY="$HERE/land-summary.py"
 LANDING_REVERTS="$HERE/check-landing-reverts.py"
 # This may run inside land.sh's own gates. The owner's prefix on that land is for that land, not for these.
 unset KIT_CI_RED_APPROVED LAND_LOCK LAND_QUEUE
-WORK="$(mktemp -d)"
+WORK="$(native "$(mktemp -d)")"
 FAILS=0
 PIDS=()
 
@@ -60,6 +65,8 @@ new_case() {
     cp "$LAND_RECORD" scripts/landing/land-record.py
     cp "$LAND_CHECKS" scripts/landing/land-checks.py
     cp "$LAND_SUMMARY" scripts/landing/land-summary.py
+    cp "$LAND_LOCK_PY" scripts/landing/land-lock.py
+    cp "$LAND_ENV" scripts/landing/land-env.sh
     # The gates the stub declares, and the paths blame reads as each one's area.
     printf 'backend | full | Backend/,Testing/Backend/ | true\ndb | full | Backend/,Testing/Backend/ | true\nfrontend | full | Frontend/ | true\n' > scripts/landing/gates.conf
     mkdir -p Backend/Migrations
@@ -214,7 +221,9 @@ land() {
   local name="$1"; shift
   (
     cd "$CASE/wt-$name" || exit 1
-    bash scripts/landing/land.sh "$@"
+    bash scripts/landing/land.sh "$@" &
+    echo "$!" > "$CASE/pid.$name"      # land.sh's own process, for the case that kills it
+    wait "$!"
     exit_code_to "$CASE/rc.$BASHPID"
   ) > "$CASE/$name.log" 2>&1 &
   LAST_PID=$!
@@ -238,11 +247,13 @@ result_of() {
   cat "$CASE/rc.$1"
 }
 
+# The landing lock, held as land.sh holds it: by land-lock.py, for as long as a pipe stays open.
 hold_lock() {
-  (exec 8>"$LAND_LOCK"; flock 8; while [[ ! -f "$CASE/release" ]]; do sleep 0.05; done) &
+  rm -f "$CASE/release" "$CASE/held"
+  (exec 8> >(python3 "$LAND_LOCK_PY" hold "$LAND_LOCK" --ready "$CASE/held"); while [[ ! -f "$CASE/release" ]]; do sleep 0.05; done) &
   HOLDER=$!
   PIDS+=("$HOLDER")
-  wait_for '! flock -n "$LAND_LOCK" true 2>/dev/null'
+  wait_for '[[ -f "$CASE/held" ]]'
 }
 release_lock() { touch "$CASE/release"; wait "$HOLDER" 2>/dev/null; }
 
@@ -767,7 +778,9 @@ if grep -q 'undoes a change already on main' "$CASE/a.log"; then ok "undoes: the
 new_case reused_pid
 new_branch a a.txt; new_branch dead dead.txt
 mkdir -p "$LAND_QUEUE"
-sleep 30 &
+# An unrelated process that has the dead session's number AND sits in its worktree: it holds no lock on the
+# entry's .alive file, which is the only thing that says a landing is alive.
+( cd "$CASE/wt-dead" && exec sleep 30 ) &
 UNRELATED=$!
 PIDS+=("$UNRELATED")
 printf '%s\t%s\t%s\t%s\t%s\n' "$UNRELATED" dead "$(git -C "$CASE/wt-dead" rev-parse HEAD)" 0 "$CASE/wt-dead" > "$LAND_QUEUE/1-$UNRELATED.entry"
@@ -797,7 +810,7 @@ land a; A=$LAST_PID
 wait_for '[[ "$(gate_runs)" -ge 1 ]]'
 land b; B=$LAST_PID
 wait_queued 2
-pkill -KILL -P "$A" 2>/dev/null
+kill -KILL "$(cat "$CASE/pid.a")" 2>/dev/null     # land.sh itself, with no chance to clean up
 kill -KILL "$A" 2>/dev/null
 wait "$A" 2>/dev/null
 rm -f "$GATE_HOLD"
@@ -843,12 +856,13 @@ expect_eq "cap: two gate runs" "$(gate_runs)" 2
 new_case wt_turns
 new_branch a a.txt
 WT_TURN="$CASE/main/.git/land-worktrees.lock"
-(exec 7>"$WT_TURN"; flock 7; while [[ ! -f "$CASE/wt-release" ]]; do sleep 0.05; done) &
+(exec 7> >(python3 "$LAND_LOCK_PY" hold "$WT_TURN" --ready "$CASE/wt-held"); while [[ ! -f "$CASE/wt-release" ]]; do sleep 0.05; done) &
 WT_HOLDER=$!
 PIDS+=("$WT_HOLDER")
-wait_for '! flock -n "$WT_TURN" true 2>/dev/null'
+wait_for '[[ -f "$CASE/wt-held" ]]'
 land a; A=$LAST_PID
-if wait_for 'pgrep -f -- "flock -w [0-9]+ $WT_TURN git worktree add" >/dev/null'; then
+# land-lock.py leaves <lock>.waiting.<pid> for as long as it waits for the turn.
+if wait_for 'compgen -G "$WT_TURN.waiting.*" >/dev/null'; then
   ok "worktree turns: a landing waits for the turn to stack itself on origin/main"
 else
   fail "worktree turns: it never waited for the turn ($(grep -m1 -E 'REFUSED|queue' "$CASE/a.log"))"

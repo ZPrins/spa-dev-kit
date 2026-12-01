@@ -20,7 +20,7 @@ QUEUE/attempts/<lead>-<attempt>.json, written whole each time (a temporary file 
      "skipped","endedAt","outcome","reason","landed","refused","suspectsAfter","mainSha"}
     an entry is {"pid","branch","sha","entry"}; a skipped one adds "reason"; a landed one "mainSha"; a
     refused one "reason" and "log".
-QUEUE/history.jsonl, one line appended per settled entry, under an exclusive lock on the file itself:
+QUEUE/history.jsonl, one line appended per settled entry, one writer at a time (land-lock.py, on `history.jsonl.lock`):
     {"v":1,"at","pid","branch","sha","outcome","lead","attempt","log","mainSha","queuedAt"[,"summary"]}
     "summary" (optional, a refusal only) is the object scripts/landing/land-summary.py wrote with --json-out: the same
     facts land.sh printed to the refused session (reason, culprit, failed gates, failing tests, next step).
@@ -33,7 +33,7 @@ An ENTRY is a queue entry file: `<pid>\\t<branch>\\t<head sha>\\t<alone>\\t<work
     python3 scripts/landing/land-record.py --selftest
 """
 
-import fcntl
+import importlib.util
 import json
 import os
 import re
@@ -178,16 +178,25 @@ def cmd_abort_open(args):
             write_json(path, record)
 
 
+def land_lock():
+    """land-lock.py, beside this file: the lock that works the same on Linux and on Windows."""
+    spec = importlib.util.spec_from_file_location("land_lock", os.path.join(os.path.dirname(os.path.abspath(__file__)), "land-lock.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def append_line(queue, name, line):
     data = (json.dumps(line, separators=(",", ":")) + "\n").encode("utf-8")
     os.makedirs(queue, exist_ok=True)
-    fd = os.open(os.path.join(queue, name), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
-        os.write(fd, data)  # one write of one line: a reader never sees half of it
-        os.fsync(fd)
-    finally:
-        os.close(fd)
+    path = os.path.join(queue, name)
+    with land_lock().locked(path + ".lock"):     # one writer at a time, on a lock file of its own
+        fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
+        try:
+            os.write(fd, data)  # one write of one line: a reader never sees half of it
+            os.fsync(fd)
+        finally:
+            os.close(fd)
 
 
 FLAKE = re.compile(r"^(?:\[shard \d+\] )?\[gates\] flake: (\S+) (\S.*?)\s*$")

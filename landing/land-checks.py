@@ -15,8 +15,8 @@ migrations: every migration file the branch ADDS (merge-base(base, head)..head) 
 named `<14 digits>_<Name>.cs` (the Entity Framework Core and FluentMigrator convention), against
   - every migration on REV `base` (origin/main),
   - every other migration the branch adds,
-  - every migration added by another LIVE queue entry in DIR (`*.entry`, no `.result` beside it, its process
-    still running in its worktree): that branch will be on main by the time this one lands.
+  - every migration added by another LIVE queue entry in DIR (`*.entry`, no `.result` beside it, its landing
+    still running: the lock on its `.alive` file is held): that branch will be on main by the time this one lands.
 Two different migrations with one timestamp are a clash: they apply in an order nobody chose, and two queued
 branches that both take one slot turn a whole train red. The same file twice is not: a branch already carried by another is the same migration.
 Prints one line per clash, `CLASH\\t<timestamp>\\t<this branch's file>\\t<the other file>\\t<where>`; exits 1 on a
@@ -28,6 +28,7 @@ failing test or check is; otherwise exit 1 and `not transient: <why>`. The list 
 purpose: a red run land.sh mistakes for a transient one is re-run once, never landed on.
 """
 
+import importlib.util
 import json
 import os
 import re
@@ -82,8 +83,18 @@ def added(base, head):
     return migrations_in(git("diff", "--name-only", "--diff-filter=A", "--no-renames", mb, head).splitlines())
 
 
+def land_lock():
+    """land-lock.py, beside this file: the lock that works the same on Linux and on Windows."""
+    spec = importlib.util.spec_from_file_location("land_lock", os.path.join(os.path.dirname(os.path.abspath(__file__)), "land-lock.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def live_entries(queue):
-    """(branch, sha) of every other live entry: its process still runs in its worktree, and nothing settled it."""
+    """(branch, sha) of every other live entry: nothing settled it, and its landing still runs. A running landing
+    holds the lock on `<entry>.alive`, which cannot be mistaken for an unrelated process with the same number."""
+    lock = land_lock()
     out = []
     if not queue or not os.path.isdir(queue):
         return out
@@ -94,8 +105,8 @@ def live_entries(queue):
         if os.path.exists(path[: -len(".entry")] + ".result"):
             continue
         try:
-            pid, branch, sha, _alone, worktree = open(path).readline().rstrip("\n").split("\t")[:5]
-            if os.readlink(f"/proc/{pid}/cwd") != worktree:
+            _pid, branch, sha, _alone, _worktree = open(path, encoding="utf-8").readline().rstrip("\n").split("\t")[:5]
+            if not lock.is_held(path[: -len(".entry")] + ".alive"):
                 continue
         except (OSError, ValueError):
             continue
@@ -243,14 +254,18 @@ def selftest():
             q = os.path.join(d, ".q")
             os.makedirs(q)
             entry(q, "1-1.entry", os.getpid(), "b", b, os.path.realpath(d))
+            lock = land_lock()
+            alive = lock.open_lock_file(os.path.join(q, "1-1.alive"))      # this process is the landing: it holds the lock
+            check("the stand-in landing holds its lock", lock.try_lock(alive), True)
             check("a clash with a live queued branch names it", run(c, q),
                   (1, [["20260202000000", "Backend/Migrations/20260202000000_C.cs",
                         "Backend/Modules/Mod/Infrastructure/Migrations/20260202000000_B.cs", f"queued branch b ({b[:8]})"]]))
             open(os.path.join(q, "1-1.result"), "w").write("red x\n")
             check("a settled entry is not waiting", run(c, q), (0, []))
             os.unlink(os.path.join(q, "1-1.result"))
-            entry(q, "1-1.entry", os.getpid(), "b", b, "/nowhere")
-            check("a dead session's entry is not waiting", run(c, q), (0, []))
+            lock.unlock(alive)
+            os.close(alive)
+            check("a dead session's entry is not waiting, though its process number is in use", run(c, q), (0, []))
             check("the same migration twice is not a clash", run(b, "")[0], 0)
         finally:
             os.chdir(cwd)

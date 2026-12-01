@@ -21,7 +21,9 @@
 #          it conflicts with nothing and undoes nothing already there (check-landing-reverts.py);
 #        - the quick gates (`gates.sh --quick`): whatever the project marks as fast enough to run first.
 #      --solo, --dry-run, a revert and KIT_CI_RED_APPROVED=1 pass the same checks.
-#   2. Joins the queue and takes the landing lock (one per repository on this host).
+#   2. Joins the queue and takes the landing lock (one per repository on this host). The lock, and the
+#      mark that says this landing is alive, are held by land-lock.py: they end with this script however it
+#      ends, and they work the same on Linux and on Windows.
 #   3. Refuses while `main`'s latest completed CI run is red, unless every commit being landed is a
 #      `git revert` -- revert first, fix after. The user's KIT_CI_RED_APPROVED=1 prefix overrides.
 #      A red that is only the network (every failed job's failed steps show a signature land-checks.py
@@ -106,6 +108,9 @@ set -uo pipefail
 # HERE is where the landing scripts are; ROOT the worktree being landed; REL the first inside the second,
 # which is also where the train's own worktree holds its copy of the gates.
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+# shellcheck source=land-env.sh
+. "$HERE/land-env.sh"       # python3 and `native` paths, the same on Linux and in Git Bash on Windows
+HERE="$(native "$HERE")"
 ROOT="$(git -C "$HERE" rev-parse --show-toplevel 2>/dev/null)" || { echo "[land] REFUSED: $HERE is not inside a git repository" >&2; exit 2; }
 REL="$(git -C "$HERE" rev-parse --show-prefix)"; REL="${REL%/}"; REL="${REL:-.}"
 cd "$ROOT"
@@ -113,8 +118,8 @@ cd "$ROOT"
 setting() { python3 "$HERE/land-checks.py" config "$1" 2>/dev/null; }
 # One queue and one lock per repository on this host, whichever worktree a landing starts from.
 REPO_ID="$(git rev-parse --path-format=absolute --git-common-dir | cksum | cut -d' ' -f1)"
-LOCK="${LAND_LOCK:-/tmp/land-$REPO_ID.lock}"
-QUEUE="${LAND_QUEUE:-/tmp/land-queue-$REPO_ID}"
+LOCK="$(native "${LAND_LOCK:-/tmp/land-$REPO_ID.lock}")"
+QUEUE="$(native "${LAND_QUEUE:-/tmp/land-queue-$REPO_ID}")"
 TRAIN_CAP="$(setting land_train_cap)"; [[ "$TRAIN_CAP" =~ ^[1-9][0-9]*$ ]] || TRAIN_CAP=6
 CI_WORKFLOW="$(setting ci_workflow)"; CI_WORKFLOW="${CI_WORKFLOW##*/}"; CI_WORKFLOW="${CI_WORKFLOW:-ci.yml}"
 MAIN_CI="$(setting land_main_ci)"; [[ "$MAIN_CI" == off ]] || MAIN_CI=on
@@ -153,8 +158,8 @@ refusal_summary() {
   [[ -n "$REFUSE_LOG" ]] && args+=(--log "$REFUSE_LOG")
   for g in "${REFUSE_GATES[@]}"; do args+=(--gate "$g"); done
   for d in "${REFUSE_DETAILS[@]}"; do args+=(--detail "$d"); done
-  SUMMARY_JSON="$(mktemp "${TMPDIR:-/tmp}/land-summary.XXXXXX")" && args+=(--json-out "$SUMMARY_JSON")
-  python3 "$HERE/land-summary.py" "${args[@]}" 9>&- 2>/dev/null ||
+  SUMMARY_JSON="$(native "$(mktemp "${TMPDIR:-/tmp}/land-summary.XXXXXX")")" && args+=(--json-out "$SUMMARY_JSON")
+  python3 "$HERE/land-summary.py" "${args[@]}" 9>&- 8>&- 2>/dev/null ||
     printf '[land] REFUSED %s: %s %s\n[land]   next: %s\n' "$code" "${BRANCH:-?}" "${HEAD_SHA:-}" "$next"
 }
 # The REFUSED line, then the summary block as the last lines this landing prints.
@@ -200,7 +205,7 @@ done
 say "landing $(wc -w <<<"$COMMITS") commit(s) from $BRANCH"
 
 # ---- 1c. what would be refused anyway, before the wait --------------------------------------------
-# 9>&- is not needed in this step: the lock is not open until step 2.
+# No lock is open in this step: the locks start in step 2.
 HEAD_SHA="$(git rev-parse HEAD)"
 mkdir -p "$QUEUE" || die "cannot create the landing queue $QUEUE"
 find "$QUEUE" -maxdepth 1 \( -name 'train-*.log' -o -name 'prequeue-*.log' \) -mtime +7 -delete 2>/dev/null
@@ -211,7 +216,7 @@ TRAIN_PARENT="$(dirname "$(dirname "$COMMON_DIR")")"
 # .git/worktrees/<name>/commondir"). Landings that start together stack themselves on origin/main at the
 # same moment, so they take turns, per repository; each turn is one short git command.
 WT_LOCK="$COMMON_DIR/land-worktrees.lock"
-wt() { flock -w 300 "$WT_LOCK" git worktree "$@" 9>&-; }
+wt() { python3 "$HERE/land-lock.py" run --timeout 300 "$WT_LOCK" -- git worktree "$@" 9>&- 8>&-; }
 PRE_LOG="$QUEUE/prequeue-$$.log"     # what these checks printed; kept for a refusal, deleted when they pass
 PRE_DIR=""
 drop_prequeue() {
@@ -291,7 +296,7 @@ TRAIN_DIR=""
 # The record of what this landing did (see WHAT IT WRITES DOWN, above). Never fails, never prints to stdout.
 record() {
   local err
-  err="$(python3 "$HERE/land-record.py" "$@" 9>&- 2>&1 >/dev/null)" ||
+  err="$(python3 "$HERE/land-record.py" "$@" 9>&- 8>&- 2>&1 >/dev/null)" ||
     say "warning: could not write the landing record ($1): ${err:0:300}" >&2
   return 0
 }
@@ -320,11 +325,11 @@ set_result() {
 refused_summary_json() {
   local entry="$1" kind="$2" detail="$3" lead="$4" att="$5" sj e_branch e_head
   IFS=$'\t' read -r _ e_branch e_head _ < "$entry" 2>/dev/null || return 0
-  sj="$(mktemp "${TMPDIR:-/tmp}/land-summary.XXXXXX")" || return 0
+  sj="$(native "$(mktemp "${TMPDIR:-/tmp}/land-summary.XXXXXX")")" || return 0
   local args=(render --reason "$kind" --branch "$e_branch" --sha "$e_head" --lead "$lead" --attempt "$att"
               --flakes "$QUEUE/flakes.jsonl" --next "$(next_step "$kind")" --json-out "$sj")
   if [[ "$kind" == red ]]; then args+=(--culprit "yes (red alone)" --log "$detail"); fi
-  python3 "$HERE/land-summary.py" "${args[@]}" 9>&- >/dev/null 2>&1 && echo "$sj" || rm -f "$sj"
+  python3 "$HERE/land-summary.py" "${args[@]}" 9>&- 8>&- >/dev/null 2>&1 && echo "$sj" || rm -f "$sj"
 }
 ATTEMPT_OPEN=""   # the attempt whose record is written and not yet closed
 RODE_WITH=""      # the other riders of the last train this landing rode in
@@ -354,17 +359,59 @@ finish() {
   drop_prequeue
   drop_train_worktree
   rm -f "$SELF.entry" "$SELF.result"
+  # Let go of both locks, and wait for the helpers to end: Windows does not delete a file that is open.
+  exec 9>&- 8>&-
+  [[ -n "$LOCK_PID" ]] && await_exit "$LOCK_PID"
+  [[ -n "$ALIVE_PID" ]] && await_exit "$ALIVE_PID"
+  rm -f "$SELF.alive" "$SELF.alive.ready" "$SELF.lock.ready" "$SELF.lock.waiting"
 }
 trap finish EXIT
-WORKTREE="$(pwd -P)"
+WORKTREE="$(native "$(pwd -P)")"
+
+# ---- the locks -----------------------------------------------------------------------------------
+# bash has no lock of its own, so a helper holds each one (land-lock.py) for exactly as long as a pipe
+# stays open that only this script holds: fd 8 for "this landing is alive", fd 9 for the landing lock.
+# When this script exits, is killed or closes the pipe, the helper ends and the operating system
+# releases the lock: nothing has to be cleaned up after a crash, on Linux or on Windows.
+# EVERY CHILD CLOSES BOTH (9>&- 8>&-). A child that kept one open and outlived this script would keep
+# the lock, or keep a dead landing looking alive: `dotnet build` starts a compiler server that does
+# exactly that, and the next landing then waits on "another session is landing" with nobody landing.
+ALIVE_PID=""
+LOCK_PID=""
+# await_helper READY_FILE WAITING_FILE HELPER_PID: until the helper has its lock; 1 when it died first.
+await_helper() {
+  local ready="$1" waiting="$2" pid="$3" said=0
+  until [[ -f "$ready" ]]; do
+    if ! kill -0 "$pid" 2>/dev/null; then [[ -f "$ready" ]] && return 0; return 1; fi
+    if [[ "$said" == 0 && -n "$waiting" && -f "$waiting" ]]; then
+      say "another session is landing; waiting for the lock ($LOCK)"
+      said=1
+    fi
+    sleep 0.05
+  done
+}
+await_exit() { local n=0; while kill -0 "$1" 2>/dev/null && (( n++ < 200 )); do sleep 0.05; done; }
+take_landing_lock() {
+  rm -f "$SELF.lock.ready" "$SELF.lock.waiting"
+  exec 9> >(python3 "$HERE/land-lock.py" hold "$LOCK" --ready "$SELF.lock.ready" --waiting "$SELF.lock.waiting" 8>&-)
+  LOCK_PID=$!
+  await_helper "$SELF.lock.ready" "$SELF.lock.waiting" "$LOCK_PID" || die "cannot take the landing lock $LOCK"
+}
+release_landing_lock() {
+  exec 9>&-
+  [[ -n "$LOCK_PID" ]] && await_exit "$LOCK_PID"
+  LOCK_PID=""
+  rm -f "$SELF.lock.ready" "$SELF.lock.waiting"
+}
+
+# Alive first, then the entry: an entry is only ever seen with its landing already marked alive.
+exec 8> >(python3 "$HERE/land-lock.py" hold "$SELF.alive" --ready "$SELF.alive.ready")
+ALIVE_PID=$!
+await_helper "$SELF.alive.ready" "" "$ALIVE_PID" || die "cannot mark this landing alive in the queue $QUEUE"
 printf '%s\t%s\t%s\t%s\t%s\n' "$$" "$BRANCH" "$HEAD_SHA" "$ALONE" "$WORKTREE" > "$SELF.entry" ||
   die "cannot write to the landing queue $QUEUE"
 
-exec 9>"$LOCK" || die "cannot open the landing lock $LOCK"
-if ! flock -n 9; then
-  say "another session is landing; waiting for the lock ($LOCK)"
-  flock 9
-fi
+take_landing_lock
 # Under the lock nobody else runs a train: a record still open is from a lead that died in one.
 record abort-open "$QUEUE" "$$"
 
@@ -396,7 +443,7 @@ RERUN_POLL="${LAND_RERUN_POLL:-30}"
 wait_for_rerun() {
   local id="$1" after="$2" deadline=$(( SECONDS + RERUN_WAIT )) status="" conc="" att=""
   say "waiting up to $(( RERUN_WAIT / 60 )) min for main's CI run $id to finish its re-run; the landing lock is released meanwhile"
-  flock -u 9
+  release_landing_lock
   while :; do
     read -r status conc att <<<"$(run_state "$id" 2>/dev/null)"
     [[ "$status" == completed && "${att:-0}" =~ ^[0-9]+$ && "$att" -gt "$after" ]] && break
@@ -407,7 +454,7 @@ wait_for_rerun() {
     sleep "$RERUN_POLL"
   done
   say "main's CI run $id finished its re-run: $conc; taking the landing lock again"
-  flock -n 9 || { say "another session is landing; waiting for the lock ($LOCK)"; flock 9; }
+  take_landing_lock
   act_on_result
   [[ "$(git rev-parse HEAD)" == "$HEAD_SHA" ]] || {
     EXIT_OUTCOME=amended
@@ -468,14 +515,14 @@ main_ci_gate() {
     [[ -n "$jobs" ]] || { all_net=0; REFUSE_DETAILS+=("its failed jobs could not be listed"); }
     while IFS=$'\t' read -r jid name; do
       [[ -n "$jid" ]] || continue
-      why="$(gh run view --job "$jid" --log-failed 2>/dev/null | python3 "$HERE/land-checks.py" ci-transient 9>&-)" || all_net=0
+      why="$(gh run view --job "$jid" --log-failed 2>/dev/null | python3 "$HERE/land-checks.py" ci-transient 9>&- 8>&-)" || all_net=0
       REFUSE_DETAILS+=("CI job '$name': ${why:-its log could not be read}")
       net+=("$name: ${why#transient: }")
     done <<<"$jobs"
     [[ "$all_net" == 1 ]] || refuse_main_red "$refuse"
     echo "$run_id $att $(date +%s)" >> "$RERUNS"
     say "main's CI run $run_id is red only from the network ($(IFS=';'; echo "${net[*]}")); re-running its failed jobs once: gh run rerun $run_id --failed"
-    gh run rerun "$run_id" --failed 9>&- || refuse_main_red "$refuse (its re-run could not be started)"
+    gh run rerun "$run_id" --failed 9>&- 8>&- || refuse_main_red "$refuse (its re-run could not be started)"
     wait_for_rerun "$run_id" "$att"
   done
 }
@@ -515,18 +562,20 @@ entry_is_current() { [[ "$(git rev-parse -q --verify "refs/heads/$ENTRY_BRANCH" 
 # Plain, it removes a dead session's entry (writing it down as withdrawn) and lists in $SKIP_FILE the entries
 # it passes over; `train_candidates look` lists the same entries and changes nothing, for the record.
 train_candidates() {
-  local entry mode="${1:-}"
+  local entry mode="${1:-}" alive
   [[ -z "$mode" ]] && : > "$SKIP_FILE" 2>/dev/null
+  # Which landings are alive: each holds the lock on its own .alive file for as long as it runs.
+  alive="$(python3 "$HERE/land-lock.py" held "$QUEUE"/*.alive 9>&- 8>&-)"
   for entry in "$QUEUE"/*.entry; do
     [[ -f "$entry" ]] || continue
     read_entry "$entry" || continue
     [[ -f "${entry%.entry}.result" ]] && continue
-    # The process AND where it runs: after a restart this PID can be anything, and a dead session's branch
-    # must not land because something unrelated now holds its number.
-    if [[ "$(readlink "/proc/$ENTRY_PID/cwd" 2>/dev/null)" != "$ENTRY_WORKTREE" ]]; then
+    # Not the process number in the entry: after a restart that number can be anything, and a dead
+    # session's branch must not land because something unrelated now holds it. The lock cannot be faked.
+    if [[ "${entry%.entry}" != "$SELF" ]] && ! grep -qxF -- "${entry%.entry}.alive" <<<"$alive"; then
       [[ -z "$mode" ]] || continue
       record history "$QUEUE" "$entry" withdrawn
-      rm -f "$entry" "${entry%.entry}.result"
+      rm -f "$entry" "${entry%.entry}.result" "${entry%.entry}.alive" "${entry%.entry}.alive.ready"
       continue
     fi
     if [[ "${entry%.entry}" != "$SELF" ]]; then
@@ -582,7 +631,7 @@ blame_train() {
       [[ -n "$path" ]] && riders+="$entry"$'\t'"$ENTRY_BRANCH"$'\t'"$path"$'\n'
     done < <(git diff-tree -r --name-only --no-commit-id --stdin <<<"${PICKS[$entry]}" | LC_ALL=C sort -u)
   done
-  out="$(printf '%s' "$riders" | python3 "$HERE/land-blame.py" --log "$LOG" --tree "$TRAIN_DIR" 9>&- 2>&1)"
+  out="$(printf '%s' "$riders" | python3 "$HERE/land-blame.py" --log "$LOG" --tree "$TRAIN_DIR" 9>&- 8>&- 2>&1)"
   IFS=$'\t' read -r kind b_entry b_branch why <<<"$out"
   if [[ "$kind" == BLAME && -f "$b_entry" ]] && read_entry "$b_entry"; then
     printf '%s\t%s\t%s\t%s\n' "$b_entry" "$ENTRY_HEAD" "$b_branch" "$why" > "$BLAME"
@@ -715,17 +764,17 @@ for attempt in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
   LOG="$QUEUE/train-$$-$attempt.log"
   start_attempt
   GREEN=1
-  ( cd "$TRAIN_DIR" && python3 "$REL/check-landing-reverts.py" --base origin/main --head HEAD ) 9>&- 2>&1 | tee "$LOG" 9>&-
+  ( cd "$TRAIN_DIR" && python3 "$REL/check-landing-reverts.py" --base origin/main --head HEAD ) 9>&- 8>&- 2>&1 | tee "$LOG" 9>&- 8>&-
   if [[ "${PIPESTATUS[0]}" != 0 ]]; then
     say "the stack undoes work that is already on main (listed above, with the fix)"
     GREEN=0
   fi
   if [[ "$GREEN" == 1 ]]; then
     say "running $REL/gates.sh on ${#TRAIN[@]} branch(es) (log: $LOG)"
-    # 9>&-: the gates do not inherit the landing lock. `dotnet build` starts a compiler server that outlives
+    # 9>&- 8>&-: the gates do not inherit the landing lock. `dotnet build` starts a compiler server that outlives
     # this script; holding fd 9, it would keep the lock and the next landing would wait on "another session
     # is landing" with nobody landing, until someone shut the server down.
-    ( cd "$TRAIN_DIR" && bash "$REL/gates.sh" ) 9>&- 2>&1 | tee -a "$LOG" 9>&-
+    ( cd "$TRAIN_DIR" && bash "$REL/gates.sh" ) 9>&- 8>&- 2>&1 | tee -a "$LOG" 9>&- 8>&-
     [[ "${PIPESTATUS[0]}" == 0 ]] || GREEN=0
     # The tests the gates saw fail and then pass on one rerun, for the summaries' "known flaky" (green or red).
     record flakes "$QUEUE" "$LOG" "$$" "$attempt"

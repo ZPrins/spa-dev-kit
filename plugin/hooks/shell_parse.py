@@ -684,4 +684,7 @@ def selftest() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(selftest() if "--selftest" in sys.argv else 0)
+    if "--selftest" in sys.argv:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")   # a Windows console code page cannot print every case
+        sys.exit(selftest())
+    sys.exit(0)
