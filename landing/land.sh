@@ -185,6 +185,57 @@ for arg in "$@"; do
   esac
 done
 
+# ---- the locks -----------------------------------------------------------------------------------
+# bash has no lock of its own, so a helper holds each one (land-lock.py) for exactly as long as a pipe
+# stays open that only this script holds: fd 7 for "this landing is in its checks before the queue", fd 8
+# for "this landing is alive" in the queue, fd 9 for the landing lock.
+# When this script exits, is killed or closes the pipe, the helper ends and the operating system
+# releases the lock: nothing has to be cleaned up after a crash, on Linux or on Windows.
+# EVERY CHILD CLOSES THEM (9>&- 8>&-, and 7>&- before the queue). A child that kept one open and outlived this script would keep
+# the lock, or keep a dead landing looking alive: `dotnet build` starts a compiler server that does
+# exactly that, and the next landing then waits on "another session is landing" with nobody landing.
+ALIVE_PID=""
+LOCK_PID=""
+# await_helper READY_FILE WAITING_FILE HELPER_PID: until the helper has its lock; 1 when it died first.
+await_helper() {
+  local ready="$1" waiting="$2" pid="$3" said=0
+  until [[ -f "$ready" ]]; do
+    if ! kill -0 "$pid" 2>/dev/null; then [[ -f "$ready" ]] && return 0; return 1; fi
+    if [[ "$said" == 0 && -n "$waiting" && -f "$waiting" ]]; then
+      say "another session is landing; waiting for the lock ($LOCK)"
+      said=1
+    fi
+    sleep 0.05
+  done
+}
+await_exit() { local n=0; while kill -0 "$1" 2>/dev/null && (( n++ < 200 )); do sleep 0.05; done; }
+take_landing_lock() {
+  rm -f "$SELF.lock.ready" "$SELF.lock.waiting"
+  exec 9> >(python3 "$HERE/land-lock.py" hold "$LOCK" --ready "$SELF.lock.ready" --waiting "$SELF.lock.waiting" 8>&-)
+  LOCK_PID=$!
+  await_helper "$SELF.lock.ready" "$SELF.lock.waiting" "$LOCK_PID" || die "cannot take the landing lock $LOCK"
+}
+release_landing_lock() {
+  exec 9>&-
+  [[ -n "$LOCK_PID" ]] && await_exit "$LOCK_PID"
+  LOCK_PID=""
+  rm -f "$SELF.lock.ready" "$SELF.lock.waiting"
+}
+
+# The mark that this landing is in its checks before the queue, for whoever watches the queue (the panel):
+# `pre-<pid>.checking` is locked for as long as the checks run, `pre-<pid>.info` says which branch, since
+# when, and what it is doing now. A landing that died leaves an unlocked mark, which nobody reads.
+PRE_MARK=""
+PRE_PID=""
+checking() { [[ -n "$PRE_MARK" ]] && printf '%s\t%s\t%s\n' "$BRANCH" "$PRE_SINCE" "$1" > "$PRE_MARK.info" 2>/dev/null; return 0; }
+end_checking() {
+  [[ -n "$PRE_MARK" ]] || return 0
+  exec 7>&-
+  [[ -n "$PRE_PID" ]] && await_exit "$PRE_PID"
+  rm -f "$PRE_MARK.checking" "$PRE_MARK.ready" "$PRE_MARK.info"
+  PRE_MARK=""; PRE_PID=""
+}
+
 # ---- 1. what is being landed ----------------------------------------------------------------------
 BRANCH="$(git rev-parse --abbrev-ref HEAD)"
 [[ "$BRANCH" != "$MAIN" && "$BRANCH" != "HEAD" ]] ||
@@ -210,10 +261,18 @@ done
 say "landing $(wc -w <<<"$COMMITS") commit(s) from $BRANCH"
 
 # ---- 1c. what would be refused anyway, before the wait --------------------------------------------
-# No lock is open in this step: the locks start in step 2.
+# Only the before-the-queue mark is open in this step (fd 7); the landing's locks start in step 2.
 HEAD_SHA="$(git rev-parse HEAD)"
 mkdir -p "$QUEUE" || die "cannot create the landing queue $QUEUE"
-find "$QUEUE" -maxdepth 1 \( -name 'train-*.log' -o -name 'prequeue-*.log' \) -mtime +7 -delete 2>/dev/null
+find "$QUEUE" -maxdepth 1 \( -name 'train-*.log' -o -name 'prequeue-*.log' -o -name 'pre-*.info' -o -name 'pre-*.checking' -o -name 'pre-*.ready' \) -mtime +7 -delete 2>/dev/null
+PRE_MARK="$QUEUE/pre-$$"
+PRE_SINCE="$(date +%s)"
+rm -f "$PRE_MARK.ready"
+exec 7> >(python3 "$HERE/land-lock.py" hold "$PRE_MARK.checking" --ready "$PRE_MARK.ready")
+PRE_PID=$!
+# A watcher's mark is not worth refusing a landing for: without it the landing goes on, unseen until it queues.
+await_helper "$PRE_MARK.ready" "" "$PRE_PID" || { exec 7>&-; PRE_MARK=""; PRE_PID=""; }
+checking "checks"
 COMMON_DIR="$(git rev-parse --path-format=absolute --git-common-dir)"
 TRAIN_PARENT="$(dirname "$(dirname "$COMMON_DIR")")"
 # `git worktree add` and `remove` read every other worktree's files under .git/worktrees/, and git dies on
@@ -221,7 +280,7 @@ TRAIN_PARENT="$(dirname "$(dirname "$COMMON_DIR")")"
 # .git/worktrees/<name>/commondir"). Landings that start together stack themselves on origin/main at the
 # same moment, so they take turns, per repository; each turn is one short git command.
 WT_LOCK="$COMMON_DIR/land-worktrees.lock"
-wt() { python3 "$HERE/land-lock.py" run --timeout 300 "$WT_LOCK" -- git worktree "$@" 9>&- 8>&-; }
+wt() { python3 "$HERE/land-lock.py" run --timeout 300 "$WT_LOCK" -- git worktree "$@" 9>&- 8>&- 7>&-; }
 PRE_LOG="$QUEUE/prequeue-$$.log"     # what these checks printed; kept for a refusal, deleted when they pass
 PRE_DIR=""
 drop_prequeue() {
@@ -231,7 +290,7 @@ drop_prequeue() {
     PRE_DIR=""
   fi
 }
-trap 'drop_prequeue; [[ -n "$SUMMARY_JSON" ]] && rm -f "$SUMMARY_JSON"' EXIT   # finish (step 2) replaces it
+trap 'drop_prequeue; end_checking; [[ -n "$SUMMARY_JSON" ]] && rm -f "$SUMMARY_JSON"' EXIT   # finish (step 2) replaces it
 REFUSE_WHERE="before the queue"
 REFUSE_CULPRIT="yes (this branch alone, before the queue)"
 PRE_START=$SECONDS
@@ -266,7 +325,7 @@ if [[ -n "$PICKS_PRE" ]]; then
     REFUSE_LOG="$PRE_LOG"
     REFUSE_CODE=conflict die "this branch conflicts with origin/$MAIN -- rebase and resolve it on the branch, then land again"
   fi
-  ( cd "$PRE_DIR" && python3 "$REL/check-landing-reverts.py" --base origin/$MAIN --head HEAD ) 2>&1 | tee -a "$PRE_LOG"
+  ( cd "$PRE_DIR" && python3 "$REL/check-landing-reverts.py" --base origin/$MAIN --head HEAD ) 2>&1 7>&- | tee -a "$PRE_LOG" 7>&-
   if [[ "${PIPESTATUS[0]}" != 0 ]]; then
     REFUSE_GATES=(landing-reverts)
     REFUSE_LOG="$PRE_LOG"
@@ -277,7 +336,8 @@ fi
 
 # The quick gates: what the project marks as fast enough to run before the wait (gates.conf, `quick`).
 say "running the quick gates ($REL/gates.sh --quick) before joining the queue"
-bash "$HERE/gates.sh" --quick 2>&1 | tee -a "$PRE_LOG"
+checking "quick gates"
+bash "$HERE/gates.sh" --quick 2>&1 7>&- | tee -a "$PRE_LOG" 7>&-
 if [[ "${PIPESTATUS[0]}" != 0 ]]; then
   REFUSE_GATES=(quick)
   REFUSE_LOG="$PRE_LOG"
@@ -285,6 +345,7 @@ if [[ "${PIPESTATUS[0]}" != 0 ]]; then
 fi
 [[ "$(git rev-parse HEAD)" == "$HEAD_SHA" ]] || REFUSE_CODE=amended die "the branch changed during those jobs -- land again"
 say "checks before the queue passed in $(( SECONDS - PRE_START ))s"
+end_checking
 rm -f "$PRE_LOG"
 REFUSE_WHERE=""
 REFUSE_CULPRIT=""
@@ -372,42 +433,6 @@ finish() {
 }
 trap finish EXIT
 WORKTREE="$(native "$(pwd -P)")"
-
-# ---- the locks -----------------------------------------------------------------------------------
-# bash has no lock of its own, so a helper holds each one (land-lock.py) for exactly as long as a pipe
-# stays open that only this script holds: fd 8 for "this landing is alive", fd 9 for the landing lock.
-# When this script exits, is killed or closes the pipe, the helper ends and the operating system
-# releases the lock: nothing has to be cleaned up after a crash, on Linux or on Windows.
-# EVERY CHILD CLOSES BOTH (9>&- 8>&-). A child that kept one open and outlived this script would keep
-# the lock, or keep a dead landing looking alive: `dotnet build` starts a compiler server that does
-# exactly that, and the next landing then waits on "another session is landing" with nobody landing.
-ALIVE_PID=""
-LOCK_PID=""
-# await_helper READY_FILE WAITING_FILE HELPER_PID: until the helper has its lock; 1 when it died first.
-await_helper() {
-  local ready="$1" waiting="$2" pid="$3" said=0
-  until [[ -f "$ready" ]]; do
-    if ! kill -0 "$pid" 2>/dev/null; then [[ -f "$ready" ]] && return 0; return 1; fi
-    if [[ "$said" == 0 && -n "$waiting" && -f "$waiting" ]]; then
-      say "another session is landing; waiting for the lock ($LOCK)"
-      said=1
-    fi
-    sleep 0.05
-  done
-}
-await_exit() { local n=0; while kill -0 "$1" 2>/dev/null && (( n++ < 200 )); do sleep 0.05; done; }
-take_landing_lock() {
-  rm -f "$SELF.lock.ready" "$SELF.lock.waiting"
-  exec 9> >(python3 "$HERE/land-lock.py" hold "$LOCK" --ready "$SELF.lock.ready" --waiting "$SELF.lock.waiting" 8>&-)
-  LOCK_PID=$!
-  await_helper "$SELF.lock.ready" "$SELF.lock.waiting" "$LOCK_PID" || die "cannot take the landing lock $LOCK"
-}
-release_landing_lock() {
-  exec 9>&-
-  [[ -n "$LOCK_PID" ]] && await_exit "$LOCK_PID"
-  LOCK_PID=""
-  rm -f "$SELF.lock.ready" "$SELF.lock.waiting"
-}
 
 # Alive first, then the entry: an entry is only ever seen with its landing already marked alive.
 exec 8> >(python3 "$HERE/land-lock.py" hold "$SELF.alive" --ready "$SELF.alive.ready")

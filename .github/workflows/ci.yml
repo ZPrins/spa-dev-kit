@@ -104,11 +104,49 @@ jobs:
           grep -q 'finished red: FAIL' full.txt
 
   panel:
-    name: panel data reader (ubuntu-latest)
-    runs-on: ubuntu-latest
+    name: panel data reader (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: python3 landing-panel/bin/test_snapshot.py
+      - name: Reader tests on a hand-built queue
+        run: python landing-panel/bin/test_snapshot.py
+      - name: The reader sees a real landing the way land.sh leaves it
+        if: ${{ !cancelled() }}
+        run: |
+          # A throwaway repository with the kit installed and no hosted CI; one landing with a stand-in gate.
+          work="$(mktemp -d)"; cd "$work"
+          git init -q --bare -b main origin.git && git clone -q origin.git repo 2>/dev/null && cd repo
+          git config user.email t@example.invalid && git config user.name t && git checkout -q -b main 2>/dev/null
+          mkdir -p scripts/landing .claude
+          cp "$GITHUB_WORKSPACE"/landing/*.sh "$GITHUB_WORKSPACE"/landing/*.py "$GITHUB_WORKSPACE"/landing/.gitattributes scripts/landing/
+          printf 'check | quick | src/ | echo fine\nslow | full | src/ | sleep 20\n' > scripts/landing/gates.conf
+          echo '{ "land_main_ci": false }' > .claude/dev-kit.json
+          git add . && git commit -q -m base && git push -q origin main
+          git worktree add -q -b change ../wt origin/main
+          cd ../wt && git config user.email t@example.invalid && git config user.name t
+          echo x > x.txt && git add x.txt && git commit -q -m "change" -m "Change-Class: REFACTOR"
+          bash scripts/landing/land.sh > ../land.log 2>&1 &
+          landing=$!
+          seen=""
+          for _ in $(seq 1 120); do
+            snap="$(python "$GITHUB_WORKSPACE/landing-panel/bin/snapshot.py" --repo . --no-ci)"
+            state="$(python -c 'import json,sys; s=json.load(sys.stdin); t=s.get("train") or {}; print("pre" if s.get("prequeue") else "", "riding" if any(e["inTrain"] for e in s.get("entries", [])) else "", "running" if t.get("running") else "", ",".join(g["name"]+"="+g["state"] for g in t.get("gates", [])))' <<<"$snap")"
+            [[ "$state" == *riding*running*slow=run* ]] && seen="$state" && break
+            kill -0 "$landing" 2>/dev/null || break
+            sleep 1
+          done
+          wait "$landing"; rc=$?
+          cat ../land.log
+          echo "what the reader saw while the train ran: ${seen:-NOTHING}"
+          [[ -n "$seen" && "$rc" == 0 ]]
+          python "$GITHUB_WORKSPACE/landing-panel/bin/snapshot.py" --repo . --no-ci | python -c 'import json,sys; s=json.load(sys.stdin); print(s["landings"]); assert [l["outcome"] for l in s["landings"]] == ["landed"] and not s["entries"] and not s["prequeue"]'

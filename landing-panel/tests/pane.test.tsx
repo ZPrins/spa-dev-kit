@@ -9,7 +9,7 @@ const NOW = 1_800_000_000
 const IDLE: Snapshot = {
   now: NOW, installed: true, repo: 'shop', queue: '/tmp/land-queue-1', halving: 0, limit: 6,
   entries: [], train: null, prequeue: [], needsFixing: [], landings: [], mainCi: null,
-  host: { load: [1.5, 1, 1], cores: 8, memTotalMb: 16000, memAvailMb: 8000, gateRuns: 0 },
+  host: { load: [1.5, 1, 1], cores: 8, memTotalMb: 16000, memAvailMb: 8000 },
 }
 
 const entry = (pid: number, branch: string, inTrain: boolean | null) => ({
@@ -118,5 +118,40 @@ test('a repository with no landing train says so and never opens the pane', asyn
   expect(opens).toEqual([])
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect((await ui.find({ type: 'Text', text: /No landing train/ }))?.text ?? 'NOTHING').toContain('No landing train in this repository')
+  await ui.unmount()
+})
+
+test('on Windows, where there is no load average, the host shows memory and cores', async ($, on) => {
+  const { clock } = engine(on, { ...IDLE, host: { load: null, cores: 12, memTotalMb: 32768, memAvailMb: 16384 } })
+  await $.session.start({ cwd: 'C:\\work\\shop', surface: 'vscode', isInteractive: true })
+  await clock.settle()
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  expect((await ui.find({ type: 'Text', text: /RAM/ }))?.text ?? 'NOTHING').toContain('16 of 32 GB')
+  expect((await ui.find({ type: 'Text', text: /RAM/ }))?.text ?? 'NOTHING').toContain('12 cores')
+  expect(await ui.find({ type: 'Text', text: /load / })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('the data reader is started with whichever Python this machine has', async ($, on) => {
+  // python3 is the Windows shortcut that fails; python works. Every other call is answered as usual.
+  const started: string[] = []
+  on('command.register', () => ({ value: { command: 'landing-train' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('session.cwd', () => ({ value: 'C:\\work\\shop' }))
+  on('process.run', (_, e) => {
+    started.push(e.argv.join(' '))
+    const ok = e.argv[0] === 'python'
+    const isProbe = e.argv.includes('-c')
+    return { value: { exitCode: ok ? 0 : 9009, stdout: ok && !isProbe ? JSON.stringify(IDLE) : '', stderr: ok ? '' : 'Python was not found', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  const clock = mock.clock(on, { now: NOW * 1000 })
+  await $.session.start({ cwd: 'C:\\work\\shop', surface: 'vscode', isInteractive: true })
+  await clock.settle()
+  expect(started[0]).toContain('python3 -c')
+  expect(started[1]).toContain('python -c')
+  expect(started[2]).toMatch(/^python -I .*snapshot\.py --repo C:\\work\\shop$/)
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  expect((await ui.find({ type: 'Text', text: /Queue/ }))?.text ?? 'NOTHING').toContain('Queue (0)')
   await ui.unmount()
 })

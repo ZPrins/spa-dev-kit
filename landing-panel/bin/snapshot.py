@@ -4,39 +4,109 @@
     snapshot.py [--repo DIR] [--queue DIR] [--no-ci]
 
 --repo is any directory inside the repository (default: the working directory). The queue is the one
-land.sh uses for that repository, /tmp/land-queue-<id of the repository>, unless --queue or LAND_QUEUE
-names another.
+land.sh uses for that repository, land-queue-<id of the repository> in the temporary folder (/tmp on
+Linux, the user's Temp folder on Windows), unless --queue or LAND_QUEUE names another.
+
+It runs on Linux and on Windows, and reads nothing only one of them has: which landings are alive is
+read from the locks land.sh holds (land-lock.py), not from a list of processes.
 
 FACTS ONLY. Everything here is read from what land.sh wrote down, never inferred from a log or from an
 entry disappearing:
   $QUEUE/*.entry, *.result        who is queued and how each ended
+  $QUEUE/*.alive                  locked for as long as that landing runs
+  $QUEUE/pre-<pid>.checking/.info locked while a landing is in its checks before the queue; which branch
   $QUEUE/attempts/*.json          each train: its riders, suspects, blame, outcome (land-record.py)
   $QUEUE/history.jsonl            one line per settled entry, a refusal with its summary
   $QUEUE/train-<lead>-<n>.log     the running train's gates: the `[gates]` lines gates.sh prints
   $QUEUE/halving                  how many branches a red train left under suspicion
-plus /proc for which land.sh processes are alive, `git` for the repository, and (unless --no-ci or
-"land_main_ci": false) `gh` for the main branch's hosted CI runs.
+plus `git` for the repository and (unless --no-ci or "land_main_ci": false) `gh` for the hosted CI runs
+of the branch changes land on.
 
 It writes two small caches of its own, outside the queue and the repository
-(~/.cache/land-train-panel/<id>/): the last CI answer (60 s) and how long each gate usually takes.
+(~/.cache/land-train-panel/<id>/, or %LOCALAPPDATA%\\land-train-panel\\<id>\\ on Windows): the last CI answer (60 s) and how long each gate usually takes.
 A repository with no landing train answers {"installed": false} and reads nothing else.
 """
-import fcntl
 import glob
 import json
 import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 NOW = time.time()
 
 
+# ---- the lock land.sh's helper holds (land-lock.py): the same test, on Linux and on Windows -------------
+if os.name == "nt":
+    import msvcrt
+
+    def try_lock(fd):
+        try:
+            os.lseek(fd, 0, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+            return True
+        except OSError:
+            return False
+
+    def unlock(fd):
+        try:
+            os.lseek(fd, 0, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+        except OSError:
+            pass
+else:
+    import fcntl
+
+    def try_lock(fd):
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return True
+        except OSError:
+            return False
+
+    def unlock(fd):
+        try:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        except OSError:
+            pass
+
+
+def is_held(path):
+    """Whether a live process holds the lock on `path`: that is what "this landing is running" means."""
+    try:
+        fd = os.open(path, os.O_RDWR)
+    except OSError:
+        return False
+    try:
+        if try_lock(fd):
+            unlock(fd)
+            return False
+        return True
+    finally:
+        os.close(fd)
+
+
+def posix_cksum(data):
+    """What the `cksum` program prints first for these bytes (POSIX CRC): land.sh names its queue with it."""
+    crc = 0
+    length = len(data)
+    tail = b""
+    while length:
+        tail += bytes([length & 0xFF])
+        length >>= 8
+    for byte in data + tail:
+        crc ^= byte << 24
+        for _ in range(8):
+            crc = ((crc << 1) ^ 0x04C11DB7) & 0xFFFFFFFF if crc & 0x80000000 else (crc << 1) & 0xFFFFFFFF
+    return crc ^ 0xFFFFFFFF
+
+
 def read(path):
     try:
-        with open(path, errors="replace") as f:
+        with open(path, encoding="utf-8", errors="replace") as f:
             return f.read()
     except OSError:
         return None
@@ -44,15 +114,15 @@ def read(path):
 
 def read_json(path):
     try:
-        with open(path) as f:
+        with open(path, encoding="utf-8") as f:
             return json.load(f)
     except (OSError, ValueError):
         return None
 
 
-def run(argv, cwd=None, timeout=10, stdin=None):
+def run(argv, cwd=None, timeout=10):
     try:
-        p = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, timeout=timeout, input=stdin)
+        p = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
         return p.stdout if p.returncode == 0 else None
     except (OSError, subprocess.SubprocessError):
         return None
@@ -64,13 +134,11 @@ def repository(start):
     common = run(["git", "-C", start, "rev-parse", "--path-format=absolute", "--git-common-dir"])
     if not top or not common:
         return None
-    # land.sh: `git rev-parse --path-format=absolute --git-common-dir | cksum | cut -d' ' -f1`
-    crc = run(["cksum"], stdin=common)
-    if not crc:
-        return None
+    # land.sh: `git rev-parse --path-format=absolute --git-common-dir | cksum | cut -d' ' -f1`, newline included.
+    repo_id = str(posix_cksum(common.strip().encode("utf-8") + b"\n"))
     common = common.strip()
     main = os.path.dirname(common) if os.path.basename(common) == ".git" else common
-    return top.strip(), main, crc.split()[0]
+    return top.strip(), main, repo_id
 
 
 def setting(top, key, default):
@@ -79,14 +147,7 @@ def setting(top, key, default):
     return value if type(value) is type(default) else default
 
 
-def proc_cwd(pid):
-    """The process's working directory; "" when it is gone; None when it exists but is another user's."""
-    try:
-        return os.readlink(f"/proc/{pid}/cwd")
-    except PermissionError:
-        return None
-    except OSError:
-        return ""
+
 
 
 def read_entries(queue):
@@ -95,8 +156,7 @@ def read_entries(queue):
         parts = (read(path) or "").rstrip("\n").split("\t")
         if len(parts) < 5 or not parts[0].isdigit():
             continue
-        pid, branch, sha, alone, worktree = parts[:5]
-        cwd = proc_cwd(pid)
+        pid, branch, sha, alone, _worktree = parts[:5]
         result = (read(path[:-6] + ".result") or "").split()
         try:
             since = int(os.path.basename(path).split("-", 1)[0]) / 1e9
@@ -104,7 +164,7 @@ def read_entries(queue):
             since = os.path.getmtime(path)
         entries.append({
             "pid": int(pid), "branch": branch, "sha": sha[:8], "fullSha": sha, "alone": alone == "1",
-            "alive": os.path.exists(f"/proc/{pid}") if cwd is None else cwd == worktree,
+            "alive": is_held(path[:-6] + ".alive"),
             "since": since, "result": result[0] if result else None,
             "resultDetail": result[1] if len(result) > 1 else None, "inTrain": None, "suspect": None,
         })
@@ -114,24 +174,24 @@ def read_entries(queue):
 def typical_times(cache_dir, train_key, finished):
     """Median of the last five measured times of each gate; records this train's finished gates once."""
     path = os.path.join(cache_dir, "typical.json")
-    try:
-        os.makedirs(cache_dir, exist_ok=True)
-        with open(path + ".lock", "w") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
-            state = read_json(path) or {"seen": [], "gates": {}}
-            changed = False
-            for gate, secs in finished.items():
-                key = f"{train_key}:{gate}"
-                if key not in state["seen"]:
-                    state["seen"] = (state["seen"] + [key])[-400:]
-                    state["gates"][gate] = (state["gates"].get(gate, []) + [secs])[-5:]
-                    changed = True
-            if changed:
-                with open(path + ".tmp", "w") as f:
-                    json.dump(state, f)
-                os.replace(path + ".tmp", path)
-    except OSError:
-        state = read_json(path) or {"gates": {}}
+    state = read_json(path) or {"seen": [], "gates": {}}
+    changed = False
+    for gate, secs in finished.items():
+        key = f"{train_key}:{gate}"
+        if key not in state["seen"]:
+            state["seen"] = (state["seen"] + [key])[-400:]
+            state["gates"][gate] = (state["gates"].get(gate, []) + [secs])[-5:]
+            changed = True
+    if changed:
+        # Written whole and moved into place. Two panels writing at once lose one sample at worst.
+        try:
+            os.makedirs(cache_dir, exist_ok=True)
+            tmp = f"{path}.{os.getpid()}"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(state, f)
+            os.replace(tmp, path)
+        except OSError:
+            pass
     return {gate: sorted(xs)[len(xs) // 2] for gate, xs in state.get("gates", {}).items() if xs}
 
 
@@ -146,7 +206,8 @@ def read_train(queue, cache_dir):
         return None, None
     record = max(records, key=lambda r: r["startedAt"])
     lead, attempt = record.get("lead"), record.get("attempt")
-    running = record.get("endedAt") is None and os.path.exists(f"/proc/{lead}")
+    # Running: the record is still open and the lead's own landing is alive (it queued as <time>-<pid>).
+    running = record.get("endedAt") is None and any(is_held(p) for p in glob.glob(os.path.join(queue, f"*-{lead}.alive")))
     log = record.get("log") or os.path.join(queue, f"train-{lead}-{attempt}.log")
     text = ANSI.sub("", read(log) or "")
     try:
@@ -197,55 +258,23 @@ def read_train(queue, cache_dir):
     return train, record
 
 
-def prequeue(entries, main, top):
-    """land.sh runs for this repository that have not joined the queue yet: still in their checks."""
-    queued = {e["pid"] for e in entries}
-    worktrees = set()
-    for line in (run(["git", "-C", top, "worktree", "list", "--porcelain"]) or "").splitlines():
-        if line.startswith("worktree "):
-            worktrees.add(line[len("worktree "):])
-    try:
-        boot = float(next(line.split()[1] for line in open("/proc/stat") if line.startswith("btime")))
-    except (OSError, StopIteration, ValueError):
-        boot = 0.0
-    ticks = os.sysconf("SC_CLK_TCK")
-    children = {}
-    stats = {}
-    for d in os.listdir("/proc"):
-        if d.isdigit():
-            st = read(f"/proc/{d}/stat") or ""
-            try:
-                fields = st.rsplit(")", 1)[1].split()
-                stats[int(d)] = fields
-                children.setdefault(int(fields[1]), []).append(int(d))
-            except (IndexError, ValueError):
-                pass
+def prequeue(queue):
+    """Landings in their checks before the queue. Each holds the lock on `pre-<pid>.checking` while they run,
+    and says in `pre-<pid>.info` which branch, since when, and what it is doing."""
     found = []
-    for pid, fields in stats.items():
-        if pid in queued:
+    for mark in glob.glob(os.path.join(queue, "pre-*.checking")):
+        if not is_held(mark):
+            continue                    # a landing that ended, or died: its mark is not read
+        base = mark[: -len(".checking")]
+        parts = (read(base + ".info") or "").rstrip("\n").split("\t")
+        if len(parts) < 3 or not parts[0]:
             continue
-        argv = (read(f"/proc/{pid}/cmdline") or "").split("\0")
-        if len(argv) < 2 or os.path.basename(argv[0]) != "bash" or os.path.basename(argv[1]) != "land.sh":
-            continue
-        cwd = proc_cwd(pid)
-        # Only a landing started from one of this repository's worktrees; never the train's own (land-train.*,
-        # land-pre.*) and never land.sh's self-test, which runs in throwaway repositories.
-        if not cwd or cwd not in worktrees or os.path.basename(cwd).startswith(("land-train.", "land-pre.")):
-            continue
-        branch = (run(["git", "-C", cwd, "rev-parse", "--abbrev-ref", "HEAD"]) or "").strip() or os.path.basename(cwd)
         try:
-            since = boot + int(fields[19]) / ticks
-        except (IndexError, ValueError):
-            since = NOW
-        stage = "checking"
-        stack = list(children.get(pid, []))
-        while stack:
-            child = stack.pop()
-            if "gates.sh" in (read(f"/proc/{child}/cmdline") or ""):
-                stage = "quick gates"
-                break
-            stack.extend(children.get(child, []))
-        found.append({"pid": pid, "branch": branch, "since": since, "stage": stage})
+            since = float(parts[1])
+            pid = int(os.path.basename(base)[len("pre-"):])
+        except ValueError:
+            continue
+        found.append({"pid": pid, "branch": parts[0], "since": since, "stage": parts[2]})
     return sorted(found, key=lambda x: x["since"])
 
 
@@ -338,7 +367,7 @@ def main_ci(main, workflow, cache_dir, branch="main"):
     value = {"state": state, "sha": (verdict or (commits[0] if commits else {})).get("sha"), "commits": commits}
     try:
         os.makedirs(cache_dir, exist_ok=True)
-        with open(path + f".{os.getpid()}", "w") as f:
+        with open(path + f".{os.getpid()}", "w", encoding="utf-8") as f:
             json.dump({"at": NOW, "value": value}, f)
         os.replace(path + f".{os.getpid()}", path)
     except OSError:
@@ -347,25 +376,37 @@ def main_ci(main, workflow, cache_dir, branch="main"):
 
 
 def host():
-    load = [float(x) for x in (read("/proc/loadavg") or "0 0 0").split()[:3]]
-    mem = {}
-    for line in (read("/proc/meminfo") or "").splitlines():
-        key, _, value = line.partition(":")
-        if key in ("MemTotal", "MemAvailable") and value.split():
-            mem[key] = int(value.split()[0]) // 1024
-    gate_pids, parents = set(), {}
-    for d in os.listdir("/proc"):
-        if d.isdigit():
-            argv = (read(f"/proc/{d}/cmdline") or "").split("\0")
-            if len(argv) > 1 and os.path.basename(argv[0]) == "bash" and os.path.basename(argv[1]) == "gates.sh":
-                gate_pids.add(int(d))
-                try:
-                    parents[int(d)] = int((read(f"/proc/{d}/stat") or "").rsplit(")", 1)[1].split()[1])
-                except (IndexError, ValueError):
-                    parents[int(d)] = 0
-    return {"load": load, "cores": os.cpu_count() or 1, "memTotalMb": mem.get("MemTotal", 0),
-            "memAvailMb": mem.get("MemAvailable", 0),
-            "gateRuns": sum(1 for pid in gate_pids if parents.get(pid) not in gate_pids)}
+    """Load and memory of the machine. `load` is None on Windows, which has no load average."""
+    load, total, avail = None, 0, 0
+    if os.name == "nt":
+        import ctypes
+
+        class MemoryStatus(ctypes.Structure):
+            _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
+                        ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
+                        ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
+                        ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
+                        ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+
+        status = MemoryStatus()
+        status.dwLength = ctypes.sizeof(MemoryStatus)
+        try:
+            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+                total, avail = status.ullTotalPhys // 2**20, status.ullAvailPhys // 2**20
+        except (AttributeError, OSError):
+            pass
+    else:
+        try:
+            load = list(os.getloadavg())
+        except (AttributeError, OSError):
+            load = None
+        for line in (read("/proc/meminfo") or "").splitlines():
+            key, _, value = line.partition(":")
+            if key == "MemTotal" and value.split():
+                total = int(value.split()[0]) // 1024
+            elif key == "MemAvailable" and value.split():
+                avail = int(value.split()[0]) // 1024
+    return {"load": load, "cores": os.cpu_count() or 1, "memTotalMb": total, "memAvailMb": avail}
 
 
 def snapshot(start, queue_override, with_ci):
@@ -373,12 +414,16 @@ def snapshot(start, queue_override, with_ci):
     if repo is None:
         return {"now": NOW, "installed": False, "why": "not inside a git repository"}
     top, main, repo_id = repo
-    queue = queue_override or os.environ.get("LAND_QUEUE") or f"/tmp/land-queue-{repo_id}"
+    # land.sh: /tmp/land-queue-<id>, which Git Bash on Windows keeps in the user's Temp folder.
+    temp = tempfile.gettempdir() if os.name == "nt" else "/tmp"
+    queue = queue_override or os.environ.get("LAND_QUEUE") or os.path.join(temp, f"land-queue-{repo_id}")
     has_script = any(os.path.isfile(os.path.join(base, "scripts", "landing", "land.sh")) for base in (top, main))
     if not has_script and not os.path.isdir(queue):
         return {"now": NOW, "installed": False, "repo": os.path.basename(main),
                 "why": "no scripts/landing/land.sh here and no landing queue for this repository"}
-    cache_dir = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "land-train-panel", repo_id)
+    cache_home = os.environ.get("XDG_CACHE_HOME") or (os.environ.get("LOCALAPPDATA") if os.name == "nt" else None) \
+        or os.path.expanduser("~/.cache")
+    cache_dir = os.path.join(cache_home, "land-train-panel", repo_id)
 
     entries = read_entries(queue)
     halving = (read(os.path.join(queue, "halving")) or "").strip()
@@ -391,7 +436,7 @@ def snapshot(start, queue_override, with_ci):
         for e in entries:
             e["inTrain"] = e["fullSha"] in riders
             e["suspect"] = e["fullSha"] in suspects
-    before = prequeue(entries, main, top)
+    before = prequeue(queue)
     landings, needs = read_history(queue, entries, before)
     ci_on = with_ci and setting(top, "land_main_ci", True)
     branch = setting(top, "main_branch", "main")
@@ -415,6 +460,7 @@ def main(argv):
         else:
             print(__doc__.strip().split("\n\n")[1], file=sys.stderr)
             return 2
+    sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     json.dump(snapshot(opts["--repo"], opts["--queue"], with_ci), sys.stdout)
     return 0
 

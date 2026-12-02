@@ -6,7 +6,7 @@ export type Entry = {
   fullSha: string
   /** --solo, --dry-run, a revert: never stacked with anything. */
   alone: boolean
-  /** Its land.sh is still running in its worktree. */
+  /** Its land.sh is still running: the lock on its `.alive` file is held. */
   alive: boolean
   since: number
   result: string | null
@@ -73,7 +73,8 @@ export type Landing = {
 }
 export type MainCommit = { sha: string; at: number; subject: string; outcome: 'pass' | 'fail' | 'running' | 'none'; push: number }
 export type MainCi = { state: 'pass' | 'fail' | 'running' | 'none' | 'unknown'; sha: string | null; commits: MainCommit[] }
-export type Host = { load: number[]; cores: number; memTotalMb: number; memAvailMb: number; gateRuns: number }
+/** `load` is null on Windows, which has no load average. */
+export type Host = { load: number[] | null; cores: number; memTotalMb: number; memAvailMb: number }
 
 /** What bin/snapshot.py prints. */
 export type Snapshot = {
@@ -82,6 +83,8 @@ export type Snapshot = {
   why?: string
   repo?: string
   queue?: string
+  /** The branch changes land on (`main_branch`). */
+  branch?: string
   halving?: number
   limit?: number
   entries?: Entry[]

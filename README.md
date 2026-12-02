@@ -129,7 +129,7 @@ with `npx skills install`.
 | `dev-guards` (guards and rule cards), `quiet-output`, `adhd-mode`, `keep-warm` | Yes |
 | Contracts, `install.sh` (run it in Git Bash) | Yes |
 | Landing train and promotion | Yes, in Git Bash |
-| Landing train panel | No. It reads Linux's `/proc` |
+| Landing train panel | Yes |
 
 Windows needs two things on the machine where Claude Code runs:
 

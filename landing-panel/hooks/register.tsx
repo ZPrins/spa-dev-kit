@@ -59,6 +59,25 @@ async function poll($: EngineInterface, force: boolean) {
   }
 }
 
+// Linux and macOS have `python3`. Windows usually has `python` or the `py` launcher, and its `python3`
+// can be a shortcut that only prints "Python was not found". So each is asked to run one line first.
+let python: readonly string[] | null = null
+async function findPython($: EngineInterface): Promise<readonly string[]> {
+  if (python) return python
+  for (const candidate of [['python3'], ['python'], ['py', '-3']] as const) {
+    try {
+      const r = await $.process.run([...candidate, '-c', 'import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)'], { timeoutMs: 15000 })
+      if (r.exitCode === 0) {
+        python = candidate
+        return candidate
+      }
+    } catch {
+      // not on this machine: try the next name
+    }
+  }
+  throw new Error('no Python 3.9 or newer found (tried python3, python, py -3)')
+}
+
 const isBusy = (s: Snapshot) =>
   !!s.train?.running || (s.prequeue ?? []).length > 0 || (s.entries ?? []).some(e => e.alive && !e.result)
 
@@ -71,7 +90,8 @@ async function pollOnce($: EngineInterface, force: boolean) {
   let next: Snapshot
   try {
     const cwd = await $.session.cwd()
-    const r = await $.process.run(['python3', '-I', `${$.plugin.root}/bin/snapshot.py`, '--repo', cwd], { timeoutMs: 25000 })
+    const py = await findPython($)
+    const r = await $.process.run([...py, '-I', `${$.plugin.root}/bin/snapshot.py`, '--repo', cwd], { timeoutMs: 25000 })
     if (r.exitCode !== 0) throw new Error(r.stderr.slice(0, 200))
     next = JSON.parse(r.stdout) as Snapshot
   } catch (err) {
@@ -186,18 +206,20 @@ export const register: Register = on => {
         </Text>
       )
     }
-    const load1 = host ? (host.load[0] ?? 0) : 0
+    const load1 = host?.load ? (host.load[0] ?? 0) : null     // Windows has no load average
     const memUsed = host && host.memTotalMb > 0 ? 1 - host.memAvailMb / host.memTotalMb : 0
     const hostView = host ? (
       <Box flexDirection="column">
-        <Text wrap="truncate-end">
-          <Text dimColor>{'load '}</Text>{bar(load1 / host.cores)}
-          <Text>{` ${load1.toFixed(1)} of ${host.cores} cores`}</Text>
-        </Text>
+        {load1 !== null ? (
+          <Text wrap="truncate-end">
+            <Text dimColor>{'load '}</Text>{bar(load1 / host.cores)}
+            <Text>{` ${load1.toFixed(1)} of ${host.cores} cores`}</Text>
+          </Text>
+        ) : null}
         <Text wrap="truncate-end">
           <Text dimColor>{'RAM  '}</Text>{bar(memUsed)}
           <Text>{` ${((host.memTotalMb - host.memAvailMb) / 1024).toFixed(0)} of ${(host.memTotalMb / 1024).toFixed(0)} GB`}</Text>
-          <Text dimColor>{`  ·  ${host.gateRuns} gate run${host.gateRuns === 1 ? '' : 's'} on this host`}</Text>
+          {load1 === null ? <Text dimColor>{`  ·  ${host.cores} cores`}</Text> : null}
         </Text>
       </Box>
     ) : null

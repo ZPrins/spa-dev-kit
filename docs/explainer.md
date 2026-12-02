@@ -168,7 +168,7 @@ The kit's own workflow, [`.github/workflows/ci.yml`](../.github/workflows/ci.yml
 |---|---|---|
 | `plugins` | Linux, Windows | The guard hooks and rule cards: about 190 unit tests, each hook's self-test, the launcher that finds a working Python, and one guard started exactly as Claude Code starts it |
 | `landing train` | Linux, Windows | The lock that replaces Linux-only tools, the helper scripts, and the train's own test: about 165 checks on throwaway repositories with stand-in gates, including a landing killed half-way |
-| `panel data reader` | Linux | That the panel reads the queue correctly |
+| `panel data reader` | Linux, Windows | That the panel reads the queue correctly, including during one real landing |
 
 The Windows jobs exist because the kit is developed on Linux. Without them, nothing here would
 ever have run on Windows before reaching a Windows user.
@@ -191,7 +191,7 @@ ever have run on Windows before reaching a Windows user.
 | Guard hooks, rule cards, optional add-ons | Works; tested on every push | Works; tested on every push |
 | Contracts, installer | Works | Works (run the installer in Git Bash) |
 | Landing train and promotion | Works; tested on every push, and proven by landing real branches on a real .NET, React and Postgres project | Works in Git Bash; tested on every push with the same tests as Linux. Not yet used on a real project there |
-| Landing train panel | Works | Not available: it reads Linux's `/proc` |
+| Landing train panel | Works; its data reader is tested on every push | Its data reader is tested on every push, against a real landing. The pane itself has not been seen on Windows |
 
 ### Steps
 

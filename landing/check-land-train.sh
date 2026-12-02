@@ -812,6 +812,7 @@ expect_eq "precheck: refused while the lock is held by someone else" "$(result_o
 release_lock
 expect_eq "precheck: never queued" "$(find "$LAND_QUEUE" -name '*.entry' 2>/dev/null | wc -l | tr -d ' ')" 0
 expect_eq "precheck: no full gate run" "$(gate_runs)" 0
+expect_eq "precheck: a refused landing leaves no mark" "$(ls "$LAND_QUEUE" | grep -c '^pre-[0-9]')" 0
 summary_has a "summary quick: before the queue, this branch, the command to see it" \
   "[land] REFUSED quick: a " "(before the queue)" "[land]   culprit: yes (this branch alone, before the queue)" \
   "[land]   log: $LAND_QUEUE/prequeue-" "[land]   next: bash scripts/landing/gates.sh --quick"
@@ -882,9 +883,13 @@ else
   fail "worktree turns: it never waited for the turn ($(grep -m1 -E 'REFUSED|queue' "$CASE/a.log"))"
 fi
 expect_eq "worktree turns: not queued while it waits" "$(entries)" 0
+# Before the queue a landing is known by its mark: a locked pre-<pid>.checking, and who it is in pre-<pid>.info.
+expect_eq "worktree turns: it is marked as checking before the queue" "$(python3 "$LAND_LOCK_PY" held "$LAND_QUEUE"/pre-*.checking | wc -l | tr -d ' ')" 1
+expect_eq "worktree turns: the mark names its branch and what it is doing" "$(cut -f1,3 "$LAND_QUEUE"/pre-*.info | tr '\t' ':')" "a:checks"
 touch "$CASE/wt-release"
 wait "$WT_HOLDER" 2>/dev/null
 expect_eq "worktree turns: then it lands" "$(result_of "$A")" 0
+expect_eq "worktree turns: no mark is left once it has landed" "$(ls "$LAND_QUEUE" | grep -c '^pre-[0-9]')" 0
 expect_eq "worktree turns: no throwaway worktree is left" "$(git -C "$CASE/main" worktree list | grep -c -E 'land-(pre|train)\.')" 0
 
 # ==== before the queue: what one branch carries alone is refused before it waits or rides ====
