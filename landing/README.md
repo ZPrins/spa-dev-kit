@@ -215,7 +215,7 @@ Two limits follow from how the train works: the panel shows the train of the mac
 because the queue lives in that machine's temp folder, and a train that ended green leaves no gate
 rows, because `land.sh` deletes a green train's log.
 
-It works on Linux and on Windows. [`../landing-panel/README.md`](../landing-panel/README.md) has
+It works on Linux and on Windows. [The panel's own README](https://github.com/ZPrins/spa-dev-kit/blob/main/landing-panel/README.md) has
 everything it shows, its limits and where it stands on Windows.
 
 ## Files
