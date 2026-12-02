@@ -1,0 +1,236 @@
+# spa-dev-kit explained
+
+This page explains what the kit is, how a change lands with it, how CI fits in, and what you have
+to set up. It assumes you know git and have used Claude Code, and nothing else about the kit.
+
+## What this repo does
+
+The kit is a set of working practices for a team that builds a single-page app (React, ASP.NET
+Core, Postgres) with Claude Code agents doing much of the work. It solves three problems that
+appear once several agents work in one repository:
+
+| Problem | What the kit provides |
+|---|---|
+| An agent runs a command that destroys work or data: `git stash` in a shared checkout, `docker compose down -v`, a push onto a broken `main` | **Guard hooks** that stop the command before it runs and tell the agent why |
+| The team's rules are written down, but agents rarely open the documents | **Rule cards**: a short version of the right rule, handed to the agent at the moment it edits a matching file |
+| Many branches wait to merge, and each one runs the whole test suite alone | **The landing train**: every waiting branch is tested together, once, and lands together |
+
+It also carries thirteen **engineering contracts** (the written rules the cards point to), an
+installer, and a few optional add-ons.
+
+### The parts
+
+| Part | Folder | What it is |
+|---|---|---|
+| Guard hooks and rule cards | [`plugin/`](../plugin/) | A Claude Code plugin, `dev-guards` |
+| Landing train | [`landing/`](../landing/README.md) | Scripts you copy into your repository |
+| Landing train panel | [`landing-panel/`](../landing-panel/README.md) | A Claude Code plugin that shows the train live |
+| Engineering contracts | [`contracts/`](../contracts/README.md) | Thirteen documents, numbered 01 to 13 |
+| Optional add-ons | [`personal/`](../personal/README.md) | Three small plugins a person may want |
+| Installer | [`install.sh`](../install.sh) | Copies the train, the contracts and a starter `CLAUDE.md` into your repository |
+
+Each part works without the others. You can install only the guard hooks, for example.
+
+## How a landing works
+
+"Landing" means getting a branch onto `main`. With the kit, a change reaches `main` by passing the
+project's tests on the development machine, in a queue shared by everyone landing there. It
+replaces "open a pull request and wait for the hosted checks".
+
+### From your side
+
+1. Work on a branch in its own worktree:
+   `git worktree add ../my-change -b my-change origin/main`
+2. Commit. Each commit message carries one line saying what kind of change it is, for example
+   `Change-Class: REFACTOR`. The five classes are explained in
+   [the landing README](../landing/README.md#change-classes).
+3. From the worktree, run `bash scripts/landing/land.sh`.
+
+The command ends with exit code 0 when your branch is on `main`, and it moves your worktree onto
+`main` for you. If it refuses, its last lines say why.
+
+### What the script does
+
+```mermaid
+flowchart TD
+    A[land.sh starts in your worktree] --> B{Checks on your branch alone}
+    B -- fail --> R1[Refused before the queue]
+    B -- pass --> C[Join the queue, wait for the landing lock]
+    C --> D{Is main's hosted CI green?}
+    D -- red, and this is not a revert --> R2[Refused: revert first]
+    D -- green --> E[Stack every waiting branch on main in a temporary worktree]
+    E --> F[Run the gates once for the whole stack]
+    F -- green --> G[Push the stack to main]
+    G --> H[Each waiting land.sh reads its result and exits 0]
+    F -- red --> I[Find the branch that is red alone]
+    I --> E
+```
+
+1. **Checks before the queue**, on your branch alone, so that a change that would be refused anyway
+   never makes others wait:
+   - every commit has a `Change-Class:` line;
+   - no database migration you add shares a timestamp with one already on `main` or in the queue;
+   - stacked on `main`, your branch conflicts with nothing and undoes nothing that landed since you
+     branched;
+   - the quick gates pass (the fast checks, such as formatting and lint).
+2. **The queue.** Your landing writes a small file into a queue folder and waits for the landing
+   lock. There is one lock per repository on the machine, so only one train runs at a time.
+3. **Never onto a red `main`.** If the latest hosted CI run on `main` failed, only a `git revert`
+   may land. Revert first, fix after.
+4. **The train.** Whoever holds the lock stacks every waiting branch, oldest first and up to six, on
+   top of `main` in a temporary worktree, and runs the gates once for all of them.
+5. **The push.** If the gates are green, the stack is pushed to `main`. Every landing that was
+   carried then reads its own result and exits.
+
+### When a train is red
+
+One bad branch must not cost everyone else their landing. The train reads the failure, picks the
+branch most likely to have caused it (for example, the one that changed the failing test's file)
+and runs that branch alone. Without a clear suspect, it keeps the first half and runs again.
+
+Only a branch that is **red alone** is refused. The others go on and land. A test that fails once
+and passes on the next run can cost a run, but never a branch.
+
+A refused landing ends with a block like this, so the agent or person who owns the branch can act
+without reading a log:
+
+```
+[land] REFUSED red: my-change 4b907539 (attempt 2 of lead 1188323)
+[land]   culprit: yes (red alone)
+[land]   failed gates: backend
+[land]   failing tests (first error line each):
+[land]     App.Tests.PricingTests.Total_is_price_times_quantity — Assert.Equal() Failure: Values differ
+[land]   log: /tmp/land-queue-123/train-1188323-2.log
+[land]   next: fix the failing tests above on the branch (the log has the full output), commit, and land again
+```
+
+### What a gate is
+
+A gate is one line of `scripts/landing/gates.conf`: a name, whether it is quick, and the command to
+run.
+
+```
+format   | quick | backend/,tests/ | dotnet format --verify-no-changes
+backend  | full  | backend/,tests/ | dotnet test --configuration Release
+frontend | full  | frontend/       | npm --prefix frontend ci && npm --prefix frontend test -- --run
+```
+
+`bash scripts/landing/gates.sh` runs them all. The train runs the same script, so "it passed on my
+machine" and "the train passed it" mean the same commands.
+
+## How CI works
+
+There are two different things called CI here. Keep them apart.
+
+### In your project: the gates decide, hosted CI detects
+
+| | When it runs | What it is for |
+|---|---|---|
+| **The gates** (`gates.sh`, on the development machine) | Before the push, inside the train | The decision. Nothing reaches `main` without passing them |
+| **Hosted CI** (for example a GitHub Actions workflow) | After the push to `main` | Detection. It catches what the local run could not, such as a difference between machines |
+
+Hosted CI is therefore not a waiting room for merges. It is an alarm. Three rules follow:
+
+1. **"Green" means the conclusion of the whole CI run**, not a view where most jobs look green.
+2. **While `main` is red, only a revert lands.** The train enforces this, and so does the
+   `ci-green-guard` hook, which also refuses to merge a pull request whose own CI run is not green
+   and asks before any push to `main` typed by hand.
+3. **Whoever landed last reverts first.** A train's push can carry several commits, so read which
+   commit broke the run before reverting.
+
+A project with no hosted CI yet sets `"land_main_ci": false` in `.claude/dev-kit.json`. The train
+then skips the question and relies on the gates alone.
+
+### In this repository: the kit tests itself on Linux and Windows
+
+The kit's own workflow, [`.github/workflows/ci.yml`](../.github/workflows/ci.yml), runs on every push:
+
+| Job | Machines | What it proves |
+|---|---|---|
+| `plugins` | Linux, Windows | The guard hooks and rule cards: about 190 unit tests, each hook's self-test, the launcher that finds a working Python, and one guard started exactly as Claude Code starts it |
+| `landing train` | Linux, Windows | The lock that replaces Linux-only tools, the helper scripts, and the train's own test: about 165 checks on throwaway repositories with stand-in gates, including a landing killed half-way |
+| `panel data reader` | Linux | That the panel reads the queue correctly |
+
+The Windows jobs exist because the kit is developed on Linux. Without them, nothing here would
+ever have run on Windows before reaching a Windows user.
+
+## What you need to set up
+
+### What must be installed
+
+| | Linux | Windows |
+|---|---|---|
+| Git | yes | Git for Windows (it brings Git Bash, which Claude Code uses to run hooks) |
+| Python 3.9 or newer | yes | yes, on `PATH` as `python3`, `python` or `py` |
+| `gh` (the GitHub CLI), signed in | for the CI guard, the provenance guard and the train's check of `main` | the same |
+| Your project's own tools | whatever your gates run: the .NET SDK, Node, Docker | the same |
+
+### Platform status
+
+| Part | Linux | Windows |
+|---|---|---|
+| Guard hooks, rule cards, optional add-ons | Works; tested on every push | Works; tested on every push |
+| Contracts, installer | Works | Works (run the installer in Git Bash) |
+| Landing train | Works; tested on every push, and proven by landing real branches on a real .NET, React and Postgres project | Being brought up. Its lock and helper scripts pass on Windows; the full train test does not pass there yet. Check the CI badge of this repository for the current state |
+| Landing train panel | Works | Not available: it reads Linux's `/proc` |
+
+### Steps
+
+1. **Get the kit and run the installer** against your repository:
+
+   ```
+   git clone https://github.com/ZPrins/spa-dev-kit.git
+   bash spa-dev-kit/install.sh /path/to/your/repository
+   ```
+
+   It copies the landing train to `scripts/landing/`, the contracts to `docs/contracts/`, a starter
+   `CLAUDE.md`, and a settings file. It keeps any file you already have, and it never commits.
+
+2. **Declare your gates.** Edit `scripts/landing/gates.conf` so each line runs one of your real
+   checks. Then run `bash scripts/landing/gates.sh --list` to see what would run, and
+   `bash scripts/landing/gates.sh` once on `main` to see them pass.
+
+3. **Adjust the settings** in `.claude/dev-kit.json` only where your project differs. Every key has
+   a default. The ones people change most:
+
+   | Key | Change it when |
+   |---|---|
+   | `land_main_ci` | You have no hosted CI yet: set it to `false` |
+   | `ci_workflow` | Your CI workflow file is not `.github/workflows/ci.yml` |
+   | `store_services` | Your database container has an unusual name |
+
+4. **Install the plugins**, inside Claude Code:
+
+   ```
+   /plugin marketplace add ZPrins/spa-dev-kit
+   /plugin install dev-guards@spa-dev-kit
+   ```
+
+   Optional: `land-train-panel`, `quiet-output`, `adhd-mode`, `keep-warm`. Open a new Claude chat
+   afterwards; a chat that was already open keeps the plugins it started with.
+
+5. **Adopt the contracts.** Each file in `docs/contracts/` ends with a short section, *How to adopt
+   this contract*, listing what to decide for your product. Where your code does not yet meet a
+   rule, write "Known gap" beside it instead of leaving a rule nobody follows.
+
+6. **Commit what the installer wrote**, and land your first change with
+   `bash scripts/landing/land.sh` from a worktree branch.
+
+### How to check that it works
+
+| Check | Command | Expect |
+|---|---|---|
+| The hooks run on this machine | `python -m unittest discover -s plugin/hooks/tests` (in a clone of the kit) | `OK` |
+| The rule cards load | `bash plugin/hooks/run-python.sh open plugin/hooks/rule-cards.py --list` | `12 card(s) in force` |
+| Your gates are declared | `bash scripts/landing/gates.sh --list` | your gate names |
+| A guard is active | Ask Claude Code to run `git stash` in the repository | It is refused, with a reason |
+
+## Where to read more
+
+| Question | Read |
+|---|---|
+| Every setting, and what each guard refuses | [`README.md`](../README.md) |
+| Change classes, the red-train rules, the landing policy | [`landing/README.md`](../landing/README.md) |
+| Why each step of the train exists | The header of [`landing/land.sh`](../landing/land.sh) |
+| Why each guard exists and what it does not cover | The header of each file in [`plugin/hooks/`](../plugin/hooks/) |
+| The rules themselves | [`contracts/README.md`](../contracts/README.md) |

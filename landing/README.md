@@ -90,9 +90,10 @@ landed last reverts first.
 
 ## Set it up in a repository
 
-Requires bash 4.3+, git 2.31+, Python 3.9+, `flock`, and the `gh` CLI unless hosted CI is turned off.
-Linux only (it uses `flock` and `/proc`): on Windows, run it inside WSL or a Linux container that has the
-repository and the build tools.
+Requires bash 4.4+, git 2.31+, Python 3.9+, and the `gh` CLI unless hosted CI is turned off. It uses no
+Linux-only tool: its locks are held by `land-lock.py`, which works the same on Linux and on Windows.
+Linux is tested on every push. Windows (Git Bash) is being brought up: the lock and the helpers pass
+there, the full train test does not yet.
 
 1. Copy this folder to `scripts/landing/` in your repository (or run the kit's `install.sh`).
 2. Edit `scripts/landing/gates.conf`: one line per gate, `name | quick or full | paths | command`.
@@ -129,6 +130,8 @@ need a database never see a development or live one.
 | `land-blame.py` | Which branch of a red train to try alone first |
 | `land-summary.py` | The block a refused landing ends on |
 | `land-record.py` | Writes down each train and each result, for a status panel or a later reader |
+| `land-lock.py` | The landing lock and the mark that a landing is alive; ends with its landing however that ends |
+| `land-env.sh` | What differs between Linux and Windows, settled once: which Python, path spelling, UTF-8 |
 | `check-land-train.sh` | The train's own test, on throwaway repositories with stub gates |
 
 ## Test the kit itself

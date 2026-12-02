@@ -1,7 +1,12 @@
 # spa-dev-kit
 
+[![CI](https://github.com/ZPrins/spa-dev-kit/actions/workflows/ci.yml/badge.svg)](https://github.com/ZPrins/spa-dev-kit/actions/workflows/ci.yml)
+
 Working practices for teams building single-page apps on React, ASP.NET Core and Postgres with
 Claude Code: guard hooks, a landing train, and engineering contracts.
+
+New here? Read **[the explainer](docs/explainer.md)**: what the kit does, how a landing works, how CI
+fits in, and what to set up.
 
 | Part | Folder | Status |
 |---|---|---|
@@ -121,7 +126,8 @@ with `npx skills install`.
 |---|---|
 | `dev-guards` (guards and rule cards), `quiet-output`, `adhd-mode`, `keep-warm` | Yes |
 | Contracts, `install.sh` (run it in Git Bash) | Yes |
-| Landing train and its panel | No. They need Linux: run them in WSL or in a Linux container |
+| Landing train | Being brought up. Its lock and helpers pass on Windows; the full train test does not yet (see the CI badge above) |
+| Landing train panel | No. It reads Linux's `/proc` |
 
 Windows needs two things on the machine where Claude Code runs:
 
