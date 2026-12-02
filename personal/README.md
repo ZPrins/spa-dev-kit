@@ -38,3 +38,7 @@ keep the waste bounded:
 - After 12 pings in a row with no request from you (about ten hours), it stops.
 
 Your next request starts it again in every case. Closing the session ends it.
+
+Each session writes a small status file, one per session, in your user cache folder
+(`spa-dev-kit/keep-warm/`). The landing train panel reads them to show a keep-warm section: how many
+sessions are open, how many needed a ping, and when the next is due.

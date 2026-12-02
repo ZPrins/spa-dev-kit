@@ -611,6 +611,72 @@ def host(cache_dir, drive_of):
             "disk": disk, "net": net}
 
 
+def user_cache():
+    """The user's cache folder, by the one rule the kit's plugins share: $XDG_CACHE_HOME, else %LOCALAPPDATA%
+    (set on Windows), else ~/.cache."""
+    return os.environ.get("XDG_CACHE_HOME") or os.environ.get("LOCALAPPDATA") or os.path.expanduser("~/.cache")
+
+
+KEEP_WARM_ALIVE = 11 * 60       # a session checks every five minutes; one that is silent this long has closed
+KEEP_WARM_WINDOW = 60 * 60
+KEEP_WARM_DROP = 24 * 3600
+
+
+def keep_warm():
+    """What the keep-warm plugin's sessions are doing, from the file each writes; None when the plugin is not
+    in use (no session of this user has written one in a day).
+
+    sessions   open sessions (their file was rewritten within eleven minutes)
+    pinged     how many of them needed a ping in the last hour; the rest were kept warm by being used
+    sent, replied, lastAt   pings in the last hour, how many were answered, and when the last one was
+    nextAt     when the next ping is due if the session closest to its limit stays idle; None when no open
+               session is waiting for one
+    """
+    folder = os.path.join(user_cache(), "spa-dev-kit", "keep-warm")
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return None
+    now = time.time()
+    seen = alive = pinged = 0
+    forks, next_at = [], None
+    for name in names:
+        if not name.endswith(".json"):
+            continue
+        path = os.path.join(folder, name)
+        data = read_json(path)
+        if not isinstance(data, dict):
+            continue
+        checked = data.get("checkedAt") or 0
+        if now - checked > KEEP_WARM_DROP:
+            try:
+                os.remove(path)             # a session closed for a day: its file is done
+            except OSError:
+                pass
+            continue
+        seen += 1
+        recent = [x for x in data.get("forks") or [] if isinstance(x, dict) and now - (x.get("at") or 0) <= KEEP_WARM_WINDOW]
+        forks += recent
+        if now - checked > KEEP_WARM_ALIVE:
+            continue
+        alive += 1
+        pinged += 1 if recent else 0
+        if data.get("stopped"):
+            continue                        # it has stopped pinging until its person's next request
+        tick = data.get("tickSecs") or 300
+        anchor = data.get("tickAnchor") or checked
+        due = (data.get("lastSentAt") or checked) + (data.get("idleSecs") or 3000)
+        # The check runs on the session's own five-minute ticks: the first tick at or after `due` pings.
+        at = anchor + max(0, -(-(due - anchor) // tick)) * tick
+        while at < now - 1:
+            at += tick
+        next_at = at if next_at is None else min(next_at, at)
+    if not seen:
+        return None
+    return {"sessions": alive, "pinged": pinged, "sent": len(forks), "replied": sum(1 for x in forks if x.get("ok")),
+            "lastAt": max((x.get("at") or 0 for x in forks), default=None), "nextAt": next_at}
+
+
 def snapshot(start, queue_override, with_ci):
     repo = repository(start)
     if repo is None:
@@ -623,9 +689,7 @@ def snapshot(start, queue_override, with_ci):
     if not has_script and not os.path.isdir(queue):
         return {"now": NOW, "installed": False, "repo": os.path.basename(main),
                 "why": "no scripts/landing/land.sh here and no landing queue for this repository"}
-    cache_home = os.environ.get("XDG_CACHE_HOME") or (os.environ.get("LOCALAPPDATA") if os.name == "nt" else None) \
-        or os.path.expanduser("~/.cache")
-    cache_dir = os.path.join(cache_home, "land-train-panel", repo_id)
+    cache_dir = os.path.join(user_cache(), "land-train-panel", repo_id)
 
     entries = read_entries(queue)
     halving = (read(os.path.join(queue, "halving")) or "").strip()
@@ -646,7 +710,7 @@ def snapshot(start, queue_override, with_ci):
     return {"now": NOW, "installed": True, "repo": os.path.basename(main), "queue": queue,
             "branch": branch, "halving": halving, "limit": (halving + 1) // 2 if halving > 0 else cap,
             "entries": entries, "train": train, "prequeue": before, "needsFixing": needs, "landings": landings,
-            "mainCi": ci, "host": host(cache_dir, top)}
+            "mainCi": ci, "host": host(cache_dir, top), "keepWarm": keep_warm()}
 
 
 def main(argv):

@@ -11,6 +11,7 @@ working in. It answers "where is my branch?" without reading a log.
 | What needs fixing: each refused branch, its failed gates, failing tests and the next step | the refusal summary land.sh wrote |
 | The last landings | land.sh's history |
 | Whether `main`'s hosted CI is green (a red one blocks every landing) | `gh`, at most once a minute |
+| Keep-warm, when that plugin is installed: open sessions, how many needed a ping, the last hour's pings, when the next is due | a small status file each session writes |
 | The machine: processor use (with the load average on Linux), memory, how full the repository's disk is, how fast the disks are reading and writing, and network speed | the operating system |
 
 It reads only what the landing train writes down, so it never guesses. It reads; it changes nothing.

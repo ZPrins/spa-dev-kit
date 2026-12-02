@@ -259,6 +259,39 @@ export const register: Register = on => {
       <Text dimColor wrap="truncate-end">main CI: {ci.state === 'unknown' ? 'could not be read' : 'no run yet'}</Text>
     )
 
+    // ---- keep-warm ----------------------------------------------------------------
+    // Shown when the keep-warm plugin is in use: how many sessions are open, how many of them needed a
+    // ping (a session pings only after fifty minutes without a request), the pings of the last hour and
+    // when the next is due. Three rows, always, so the pane does not jump as the figures change.
+    const kw = s.keepWarm ?? null
+    const clockOf = (epochSecs: number) => {
+      const d = new Date(epochSecs * 1000)
+      return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+    }
+    const kwLeft = kw?.nextAt == null ? null : Math.max(0, Math.round(kw.nextAt - Date.now() / 1000))
+    const kwFailed = kw ? kw.sent - kw.replied : 0
+    const kwRow = (label: string, value: string, color?: string) => (
+      <Text wrap="truncate-end">
+        <Text dimColor>{`  ${label.padEnd(11)}`}</Text>
+        <Text color={color}>{value}</Text>
+      </Text>
+    )
+    const keepWarmView = kw ? (
+      <Box flexDirection="column" marginTop={1}>
+        <Text wrap="truncate-end">
+          <Text bold>Keep-warm</Text>
+          <Text dimColor>{`  ${kw.sessions} open session${kw.sessions === 1 ? '' : 's'} · ${kw.sessions - kw.pinged} warm from use, ${kw.pinged} needed a ping`}</Text>
+        </Text>
+        {kwRow('pings, 1 h', kw.lastAt == null
+          ? 'none: every session was in use'
+          : `${kw.sent} (${kw.replied} ok${kwFailed > 0 ? `, ${kwFailed} FAILED` : ''}) · last at ${clockOf(kw.lastAt)}`,
+        kwFailed > 0 ? 'warning' : undefined)}
+        {kwRow('next ping', kwLeft === null || kw.nextAt == null
+          ? 'none due: no open session is waiting for one'
+          : `${clockOf(kw.nextAt)} (in ${String(Math.floor(kwLeft / 60)).padStart(2, '0')}:${String(kwLeft % 60).padStart(2, '0')}) if the idlest session stays idle`)}
+      </Box>
+    ) : null
+
     // ---- the animated train ---------------------------------------------------
     // A train longer than about two thirds of the pane shows its first cars and a [+N] car.
     const maxCars = Math.max(1, Math.floor((cols * 2) / 3 / 11))
@@ -400,6 +433,7 @@ export const register: Register = on => {
       <Box flexDirection="column">
         {hostView}
         {ciView}
+        {keepWarmView}
         <Box marginTop={1}><Text color="claude">{loop.join('')}</Text></Box>
         <Text wrap="truncate-end">
           <Text bold>{t?.running ? `Train attempt ${t.attempt} (${t.kind ?? '?'}) · running ${mmss(trainElapsed)}` : 'Idle'}</Text>

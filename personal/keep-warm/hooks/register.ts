@@ -29,14 +29,56 @@ let lastRequestAt = 0               // the main thread's last request, or the la
 let pingsInARow = 0
 let stopped = ''                    // why the pings stopped, until the next request
 let started = false
+let tickAnchor = 0                  // when this session's five-minute checks began
+let lastStatusAt = 0
 const pings: Ping[] = []
+
+// Each session writes what it is doing to one small file, so that something watching every session (the
+// landing train panel) can say how many are open, how many needed a ping, and when the next one is due.
+// One folder per user, outside any repository: $XDG_CACHE_HOME, else %LOCALAPPDATA% (Windows), else
+// ~/.cache, then spa-dev-kit/keep-warm/<session id>.json. Times in the file are seconds.
+async function statusFile($: EngineInterface): Promise<string | null> {
+  const base = (await $.env.get('XDG_CACHE_HOME')) || (await $.env.get('LOCALAPPDATA'))
+  const home = await $.env.get('HOME')
+  const cache = base || (home ? `${home}/.cache` : '')
+  const id = await $.session.id()
+  if (!cache || !/^[A-Za-z0-9_-]{1,100}$/.test(id)) return null
+  return `${cache}/spa-dev-kit/keep-warm/${id}.json`
+}
+
+async function writeStatus($: EngineInterface) {
+  try {
+    const now = await $.clock.now()
+    lastStatusAt = now
+    const path = await statusFile($)
+    if (!path) return
+    await $.fs.write(path, JSON.stringify({
+      v: 1,
+      checkedAt: now / 1000,
+      lastSentAt: lastRequestAt / 1000,
+      tickAnchor: tickAnchor / 1000,
+      tickSecs: CHECK_MS / 1000,
+      idleSecs: IDLE_MS / 1000,
+      stopped: stopped || null,
+      forks: pings.slice(-20).map(p => ({ at: p.at / 1000, ok: p.ok, reason: p.reason })),
+    }))
+  } catch {
+    // The status is for a watcher. Failing to write it must never change what a session does.
+  }
+}
 
 async function check($: EngineInterface) {
   const now = await $.clock.now()
-  if (stopped || now - lastRequestAt < IDLE_MS) return
+  if (stopped || now - lastRequestAt < IDLE_MS) {
+    await writeStatus($)                // still here: a session that stops writing is taken as closed
+    return
+  }
   lastRequestAt = now
   const r = await $.model.fork({ prompt: PROMPT })
-  if (!r.isAnswered && r.reason === 'nothing-to-fork') return     // no request was made: not a ping
+  if (!r.isAnswered && r.reason === 'nothing-to-fork') {          // no request was made: not a ping
+    await writeStatus($)
+    return
+  }
   const read = r.usage?.cache_read_input_tokens ?? 0
   const written = r.usage?.cache_creation_input_tokens ?? 0
   pings.push({ at: now, ok: r.isAnswered, read, written, reason: r.isAnswered ? undefined : r.reason })
@@ -48,6 +90,7 @@ async function check($: EngineInterface) {
   } else if (pingsInARow >= MAX_PINGS) {
     stopped = `${MAX_PINGS} pings in a row went out with no request from you`
   }
+  await writeStatus($)
 }
 
 const clock = (ms: number) => {
@@ -62,8 +105,10 @@ export const register: Register = on => {
     lastRequestAt = await $.clock.now()
     if (!started) {
       started = true
+      tickAnchor = lastRequestAt
       $.clock.every(CHECK_MS, () => { void check($).catch(() => {}) })
     }
+    void writeStatus($)
     return next(e)
   })
 
@@ -74,6 +119,8 @@ export const register: Register = on => {
       lastRequestAt = await $.clock.now()
       pingsInARow = 0
       stopped = ''
+      // A watcher's "next ping" moves with every request; tell it, at most every thirty seconds.
+      if (lastRequestAt - lastStatusAt > 30_000) void writeStatus($)
     }
     return yield* next(e)
   })

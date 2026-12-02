@@ -188,6 +188,39 @@ test('a reader from before the disk and network lines still draws all four', asy
   await ui.unmount()
 })
 
+test('the keep-warm section says who needed a ping, the pings of the last hour and the next one', async ($, on) => {
+  const nowS = Date.now() / 1000
+  const { clock } = engine(on, { ...IDLE, keepWarm: { sessions: 9, pinged: 2, sent: 9, replied: 9, lastAt: nowS - 120, nextAt: nowS + 302 } })
+  await $.session.start({ cwd: '/work/shop', surface: 'vscode', isInteractive: true })
+  await clock.settle()
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  expect((await ui.find({ type: 'Text', text: /Keep-warm/ }))?.text ?? 'NOTHING').toContain('9 open sessions · 7 warm from use, 2 needed a ping')
+  expect((await ui.find({ type: 'Text', text: /pings, 1 h/ }))?.text ?? 'NOTHING').toMatch(/pings, 1 h\s+9 \(9 ok\) · last at \d\d:\d\d/)
+  expect((await ui.find({ type: 'Text', text: /next ping/ }))?.text ?? 'NOTHING').toMatch(/next ping\s+\d\d:\d\d \(in 0[45]:\d\d\) if the idlest session stays idle/)
+  await ui.unmount()
+})
+
+test('keep-warm with a failed ping says so, and with nothing due says that', async ($, on) => {
+  const nowS = Date.now() / 1000
+  const { clock } = engine(on, { ...IDLE, keepWarm: { sessions: 1, pinged: 1, sent: 3, replied: 2, lastAt: nowS - 60, nextAt: null } })
+  await $.session.start({ cwd: 'C:\\work\\shop', surface: 'vscode', isInteractive: true })
+  await clock.settle()
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  expect((await ui.find({ type: 'Text', text: /Keep-warm/ }))?.text ?? 'NOTHING').toContain('1 open session · 0 warm from use, 1 needed a ping')
+  expect((await ui.find({ type: 'Text', text: /pings, 1 h/ }))?.text ?? 'NOTHING').toContain('3 (2 ok, 1 FAILED)')
+  expect((await ui.find({ type: 'Text', text: /next ping/ }))?.text ?? 'NOTHING').toContain('none due')
+  await ui.unmount()
+})
+
+test('without the keep-warm plugin there is no keep-warm section', async ($, on) => {
+  const { clock } = engine(on, { ...IDLE, keepWarm: null })
+  await $.session.start({ cwd: '/work/shop', surface: 'terminal', isInteractive: true })
+  await clock.settle()
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: /Keep-warm/ })).toBeUndefined()
+  await ui.unmount()
+})
+
 test('the data reader is started with whichever Python this machine has', async ($, on) => {
   // python3 is the Windows shortcut that fails; python works. Every other call is answered as usual.
   const started: string[] = []

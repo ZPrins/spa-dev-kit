@@ -88,6 +88,19 @@ export type Host = {
   net?: { downMbps: number | null; upMbps: number | null } | null
 }
 
+/** What the keep-warm plugin's sessions are doing, summed. Times are seconds since the epoch. */
+export type KeepWarm = {
+  /** Open sessions: each rewrote its status within eleven minutes. */
+  sessions: number
+  /** How many of them needed a ping in the last hour. */
+  pinged: number
+  sent: number
+  replied: number
+  lastAt: number | null
+  /** When the next ping is due if the session nearest its limit stays idle. */
+  nextAt: number | null
+}
+
 /** What bin/snapshot.py prints. */
 export type Snapshot = {
   now: number
@@ -107,6 +120,8 @@ export type Snapshot = {
   /** null when the repository has no hosted CI to ask ("land_main_ci": false). */
   mainCi?: MainCi | null
   host?: Host
+  /** Null when the keep-warm plugin is not in use. */
+  keepWarm?: KeepWarm | null
   error?: string
 }
 

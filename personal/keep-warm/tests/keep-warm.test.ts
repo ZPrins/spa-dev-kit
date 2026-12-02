@@ -83,3 +83,46 @@ test('a request from the person starts the fifty minutes again and lifts a stop'
   await clock.advance(50 * MIN)
   expect(forks.length).toBe(2)          // the request lifted the stop
 })
+
+test('each session writes its status where a watcher can find it', async ($, on) => {
+  const written: Record<string, string> = {}
+  const { clock } = engine(on)
+  mock.env(on, { HOME: '/home/sam' })
+  on('session.id', () => ({ value: 'session-abc_1' }))
+  on('fs.write', (_, e) => { written[e.path] = e.text; return { value: undefined } })
+  await start($)
+  await clock.settle()
+  const path = '/home/sam/.cache/spa-dev-kit/keep-warm/session-abc_1.json'
+  expect(Object.keys(written)).toEqual([path])
+  const first = JSON.parse(written[path]!)
+  expect([first.v, first.tickSecs, first.idleSecs, first.stopped, first.forks]).toEqual([1, 300, 3000, null, []])
+  await clock.advance(50 * MIN)
+  const later = JSON.parse(written[path]!)
+  expect(later.forks.length).toBe(1)
+  expect(later.forks[0].ok).toBe(true)
+  expect(later.checkedAt).toBeGreaterThan(first.checkedAt)
+})
+
+test('on Windows the status goes under the local application data folder', async ($, on) => {
+  const paths: string[] = []
+  const { clock } = engine(on)
+  mock.env(on, { LOCALAPPDATA: 'C:\\Users\\sam\\AppData\\Local', HOME: 'C:\\Users\\sam' })
+  on('session.id', () => ({ value: 's1' }))
+  on('fs.write', (_, e) => { paths.push(e.path); return { value: undefined } })
+  await start($)
+  await clock.settle()
+  // This test runs on Linux, where a C: path is not absolute and the test kit puts the working folder in
+  // front of it; on Windows the path is used as written. What matters is where under the folder it goes.
+  expect(paths[0]).toContain('C:\\Users\\sam\\AppData\\Local/spa-dev-kit/keep-warm/s1.json')
+  expect(paths[0]).not.toContain('.cache')
+})
+
+test('a status that cannot be written changes nothing: the session still pings', async ($, on) => {
+  const { forks, clock } = engine(on)
+  mock.env(on, { HOME: '/home/sam' })
+  on('session.id', () => ({ value: 's1' }))
+  on('fs.write', () => { throw new Error('disk full') })
+  await start($)
+  await clock.advance(50 * MIN)
+  expect(forks.length).toBe(1)
+})

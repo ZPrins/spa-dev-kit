@@ -235,6 +235,32 @@ class SnapshotTests(unittest.TestCase):
         self.entry(99, "feat/red", "r" * 40)                       # its session landed it again, and is alive
         self.assertEqual("queued again", self.read()["needsFixing"][0]["status"])
 
+    def test_keep_warm_is_summed_over_the_sessions_that_wrote_a_status(self):
+        self.assertIsNone(self.read()["keepWarm"])                  # the plugin is not in use: no line at all
+        folder = self.cache / "spa-dev-kit" / "keep-warm"
+        folder.mkdir(parents=True)
+        now = time.time()
+
+        def session(name, checked_ago, last_sent_ago, forks=(), stopped=None):
+            (folder / f"{name}.json").write_text(json.dumps({
+                "v": 1, "checkedAt": now - checked_ago, "lastSentAt": now - last_sent_ago, "tickAnchor": now - 7200,
+                "tickSecs": 300, "idleSecs": 3000, "stopped": stopped,
+                "forks": [{"at": now - ago, "ok": ok} for ago, ok in forks]}))
+
+        session("in-use", 20, 60)                                    # used a minute ago: 49 minutes to its limit
+        session("idle", 30, 2700, forks=[(2700, True), (9000, True)])  # pinged 45 min ago (and once outside the hour)
+        session("failed", 40, 600, forks=[(600, False)])
+        session("stopped", 50, 2990, stopped="the cache was already cold")
+        session("closed", 1200, 1300, forks=[(1300, True)])           # silent for 20 minutes: not open, its ping still counts
+        session("ancient", 90000, 90000)
+        (folder / "broken.json").write_text("{not json")
+        k = self.read()["keepWarm"]
+        self.assertEqual((4, 2, 3, 2), (k["sessions"], k["pinged"], k["sent"], k["replied"]))
+        self.assertAlmostEqual(now - 600, k["lastAt"], delta=2)
+        # The idle session is the nearest to its limit: 3000 - 2700 = 300 s away, on its next five-minute tick.
+        self.assertTrue(now + 290 <= k["nextAt"] <= now + 610, k["nextAt"] - now)
+        self.assertFalse((folder / "ancient.json").exists())         # a day old: removed
+
     def test_the_branch_changes_land_on_is_read_from_the_settings(self):
         (self.repo / ".claude").mkdir()
         (self.repo / ".claude" / "dev-kit.json").write_text('{ "main_branch": "develop", "land_train_cap": 4 }')
