@@ -124,7 +124,7 @@ class SnapshotTests(unittest.TestCase):
             for key in ("downMbps", "upMbps"):
                 self.assertTrue(net[key] is None or (isinstance(net[key], (int, float)) and 0 <= net[key] < 100000), net)
         # Linux reports all of it. Windows reports all Windows has: the same figures, and no load average.
-        self.assertEqual({"cpu", "load", "cores", "memTotalMb", "memAvailMb", "disk", "net"}, set(s["host"]))
+        self.assertEqual({"cpu", "load", "cores", "memTotalMb", "memAvailMb", "disk", "net", "groups"}, set(s["host"]))
         if os.name == "nt":
             self.assertIsNone(s["host"]["load"])
         else:
@@ -260,6 +260,75 @@ class SnapshotTests(unittest.TestCase):
         # The idle session is the nearest to its limit: 3000 - 2700 = 300 s away, on its next five-minute tick.
         self.assertTrue(now + 290 <= k["nextAt"] <= now + 610, k["nextAt"] - now)
         self.assertFalse((folder / "ancient.json").exists())         # a day old: removed
+
+    def test_docker_s_answer_is_read_whatever_units_it_uses(self):
+        rows = snap.parse_docker_stats(
+            '{"Name":"shop-api-1","CPUPerc":"135.77%","MemUsage":"1.17GiB / 76.7GiB","NetIO":"64.6MB / 16.6MB","BlockIO":"15.6MB / 1.29GB"}\n'
+            '{"Name":"shop-db-1","CPUPerc":"0.00%","MemUsage":"512MiB / 8GiB","NetIO":"975kB / 0B","BlockIO":"0B / 0B"}\n'
+            'not json at all\n'
+            '{"Name":"win-container","CPUPerc":"2.5%","MemUsage":"25.3MiB","NetIO":"1.2kB / 3.4kB","BlockIO":"--"}\n'
+            '{"CPUPerc":"1%"}\n')
+        self.assertEqual(["shop-api-1", "shop-db-1", "win-container"], [r["name"] for r in rows])
+        self.assertAlmostEqual(1.3577, rows[0]["cpu"], places=4)
+        self.assertAlmostEqual(1.17 * 2**30, rows[0]["mem"], delta=1)
+        self.assertAlmostEqual(64.6e6 + 16.6e6, rows[0]["net"], delta=1)
+        self.assertAlmostEqual(15.6e6 + 1.29e9, rows[0]["block"], delta=1)
+        self.assertAlmostEqual(25.3 * 2**20, rows[2]["mem"], delta=1)        # a Windows container gives no limit
+        self.assertEqual(0.0, rows[2]["block"])
+
+    def test_containers_are_grouped_and_the_machine_s_own_share_is_what_is_left(self):
+        rows = [
+            {"name": "shop-api-1", "project": "shop", "cpu": 1.5, "mem": 2 * 2**30, "netMbps": 3.0, "diskMbps": 1.0},
+            {"name": "shop-web-1", "project": "shop", "cpu": 0.5, "mem": 1 * 2**30, "netMbps": 1.0, "diskMbps": 0.0},
+            {"name": "shop-postgres-1", "project": "shop", "cpu": 1.0, "mem": 4 * 2**30, "netMbps": 0.5, "diskMbps": 6.0},
+            {"name": "gates-pg-4242-17", "project": "", "cpu": 2.0, "mem": 1 * 2**30, "netMbps": 0.0, "diskMbps": 2.0},
+            {"name": "lonely", "project": "", "cpu": 0.25, "mem": 0.5 * 2**30, "netMbps": 0.0, "diskMbps": 0.0},
+        ]
+        # By default a container goes under its compose project; a gate's throwaway database under GATE.
+        g = snap.breakdown(rows, [], busy_cores=8.0, used_gb=20.0, disk_mbps=12.0, net_mbps=5.0)
+        self.assertEqual(["SHOP", "GATE", "OTH", "HOST"], g["order"])
+        self.assertEqual({"SHOP": 3.0, "GATE": 2.0, "OTH": 0.25, "HOST": 2.75}, g["cpu"])
+        self.assertEqual({"SHOP": 7.0, "GATE": 1.0, "OTH": 0.5, "HOST": 11.5}, g["mem"])
+        self.assertEqual({"SHOP": 7.0, "GATE": 2.0, "OTH": 0.0, "HOST": 3.0}, g["disk"])
+        self.assertEqual({"SHOP": 4.5, "GATE": 0.0, "OTH": 0.0, "HOST": 0.5}, g["net"])
+        # A project names its own groups, by fragments of container names, and they come first in its order.
+        g = snap.breakdown(rows, [("DB", ["postgres"]), ("APP", ["shop-api", "shop-web"])], 8.0, 20.0, 12.0, 5.0)
+        self.assertEqual(["DB", "APP", "GATE", "OTH", "HOST"], g["order"])
+        self.assertEqual({"DB": 1.0, "APP": 2.0, "GATE": 2.0, "OTH": 0.25, "HOST": 2.75}, g["cpu"])
+        # The containers can report more than the machine's own figure (they are measured a moment apart):
+        # the machine's share is never shown as less than nothing.
+        self.assertEqual(0.0, snap.breakdown(rows, [], 1.0, 20.0, 12.0, 5.0)["cpu"]["HOST"])
+        self.assertIsNone(snap.breakdown([], [], 8.0, 20.0, 12.0, 5.0))
+        self.assertIsNone(snap.breakdown(None, [], 8.0, 20.0, 12.0, 5.0))
+        # More groups than fit: the four busiest are named and the rest go under OTH.
+        many = [{"name": f"p{i}-x", "project": f"p{i}", "cpu": float(i), "mem": 0.0, "netMbps": 0.0, "diskMbps": 0.0} for i in range(1, 8)]
+        g = snap.breakdown(many, [], 40.0, 20.0, 0.0, 0.0)
+        self.assertEqual(["P7", "P6", "P5", "P4", "OTH", "HOST"], g["order"])
+        self.assertEqual(6.0, g["cpu"]["OTH"])
+
+    def test_a_look_never_waits_for_docker_and_the_answer_arrives_in_the_background(self):
+        started = time.time()
+        first = self.read()
+        self.assertLess(time.time() - started, 15)
+        self.assertIn("groups", first["host"])
+        cache = None
+        deadline = time.time() + 60
+        while time.time() < deadline:                                 # the refresh the first look started
+            found = list(self.cache.glob("land-train-panel/*/containers.json"))
+            if found:
+                cache = json.loads(found[0].read_text(encoding="utf-8"))
+                break
+            time.sleep(0.5)
+        self.assertIsNotNone(cache, "no background refresh wrote containers.json within a minute")
+        self.assertIn("rows", cache)                                  # a list, or null on a machine with no Docker
+        self.assertTrue(cache["rows"] is None or isinstance(cache["rows"], list))
+        groups = self.read()["host"]["groups"]
+        self.assertTrue(groups is None or groups["order"][-1] == "HOST", groups)
+
+    def test_the_project_s_own_groups_are_read_from_the_settings(self):
+        (self.repo / ".claude").mkdir()
+        (self.repo / ".claude" / "dev-kit.json").write_text('{ "panel_groups": { "app": ["shop-api", "shop-web"], "database": ["postgres"], "bad": "x" } }')
+        self.assertEqual([("APP", ["shop-api", "shop-web"]), ("DATABA", ["postgres"])], snap.panel_groups(str(self.repo)))
 
     def test_the_branch_changes_land_on_is_read_from_the_settings(self):
         (self.repo / ".claude").mkdir()

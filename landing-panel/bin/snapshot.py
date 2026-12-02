@@ -151,6 +151,18 @@ def setting(top, key, default):
 
 
 
+def panel_groups(top):
+    """The groups the project names for its containers: "panel_groups" in .claude/dev-kit.json, a label and
+    the name fragments that belong to it, in the order they are shown. For example
+    {"APP": ["shop-api", "shop-web"], "DB": ["postgres"]}."""
+    data = read_json(os.path.join(top, ".claude", "dev-kit.json"))
+    raw = data.get("panel_groups") if isinstance(data, dict) else None
+    if not isinstance(raw, dict):
+        return []
+    return [(str(label)[:6].upper(), [str(x) for x in fragments]) for label, fragments in raw.items()
+            if isinstance(fragments, list)]
+
+
 def read_entries(queue):
     entries = []
     for path in sorted(glob.glob(os.path.join(queue, "*.entry"))):
@@ -566,7 +578,7 @@ def rates(cache_dir, drive_of):
             "netDown": per_second("net", 0, wrap), "netUp": per_second("net", 1, wrap)}
 
 
-def host(cache_dir, drive_of):
+def host(cache_dir, drive_of, configured=None):
     """Processor, memory, disk and network of the machine. Linux reports everything here. Windows reports
     everything Windows has: `load` is None there, because Windows keeps no load average.
     Disk space is the disk the repository is on; disk speed is every disk of the machine."""
@@ -607,8 +619,171 @@ def host(cache_dir, drive_of):
     except OSError:
         disk = None
     net = None if moved["netDown"] is None and moved["netUp"] is None else {"downMbps": moved["netDown"], "upMbps": moved["netUp"]}
-    return {"cpu": moved["cpu"], "load": load, "cores": os.cpu_count() or 1, "memTotalMb": total, "memAvailMb": avail,
-            "disk": disk, "net": net}
+    cores = os.cpu_count() or 1
+    groups = breakdown(
+        containers(cache_dir), configured or [],
+        moved["cpu"] * cores if moved["cpu"] is not None else None,
+        (total - avail) / 1024 if total else None,
+        (moved["diskRead"] or 0) + (moved["diskWrite"] or 0) if moved["diskRead"] is not None else None,
+        (moved["netDown"] or 0) + (moved["netUp"] or 0) if moved["netDown"] is not None else None)
+    return {"cpu": moved["cpu"], "load": load, "cores": cores, "memTotalMb": total, "memAvailMb": avail,
+            "disk": disk, "net": net, "groups": groups}
+
+
+# ---- containers: who is using the machine ---------------------------------------------------------------
+# Docker says what each container uses (`docker stats`), on Linux and under Docker Desktop on Windows alike,
+# but it takes two or three seconds to answer, and the pane asks every three. So a look never waits for it:
+# it reads the last answer from a file, and when that is more than a few seconds old it starts one
+# background refresh that writes the next. The first look after a quiet spell therefore has no breakdown,
+# and the one after it does.
+CONTAINERS_FRESH = 4            # seconds an answer is used before a refresh is started
+CONTAINERS_STALE = 45           # seconds after which an answer is not shown at all
+SIZE = {"b": 1, "kb": 1e3, "mb": 1e6, "gb": 1e9, "tb": 1e12, "kib": 2**10, "mib": 2**20, "gib": 2**30, "tib": 2**40}
+
+
+def size_bytes(text):
+    """'1.17GiB', '64.6MB', '975kB', '0B' as bytes; 0.0 for anything else."""
+    m = re.match(r"\s*([0-9.]+)\s*([A-Za-z]+)", text or "")
+    if not m:
+        return 0.0
+    try:
+        return float(m.group(1)) * SIZE.get(m.group(2).lower(), 0)
+    except ValueError:
+        return 0.0
+
+
+def parse_docker_stats(text):
+    """One row per container from `docker stats --no-stream --format '{{json .}}'`:
+    name, processors in use, bytes of memory, and bytes since it started over the network and to disk."""
+    rows = []
+    for line in (text or "").splitlines():
+        try:
+            d = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(d, dict) or not d.get("Name"):
+            continue
+        try:
+            cpu = float(str(d.get("CPUPerc", "0")).strip().rstrip("%") or 0) / 100.0
+        except ValueError:
+            cpu = 0.0
+        net = [size_bytes(x) for x in str(d.get("NetIO", "")).split("/")]
+        block = [size_bytes(x) for x in str(d.get("BlockIO", "")).split("/")]
+        rows.append({"name": d["Name"], "cpu": cpu, "mem": size_bytes(str(d.get("MemUsage", "")).split("/")[0]),
+                     "net": sum(net), "block": sum(block)})
+    return rows
+
+
+def refresh_containers(cache_dir):
+    """Asks Docker once and writes the answer; run in the background by `containers`. Only one at a time."""
+    try:
+        os.makedirs(cache_dir, exist_ok=True)
+        lock = os.open(os.path.join(cache_dir, "containers.lock"), os.O_RDWR | os.O_CREAT, 0o644)
+    except OSError:
+        return 0
+    if not try_lock(lock):
+        return 0                    # another look already started one
+    path = os.path.join(cache_dir, "containers.json")
+    before = read_json(path) or {}
+    stats = run(["docker", "stats", "--no-stream", "--format", "{{json .}}"], timeout=25)
+    if stats is None:
+        rows, projects = None, {}   # no Docker here, or it is not running
+    else:
+        rows = parse_docker_stats(stats)
+        # Which compose project each container belongs to: the natural group when none is configured.
+        listing = run(["docker", "ps", "--format", '{{.Names}}\t{{.Label "com.docker.compose.project"}}'], timeout=10) or ""
+        projects = dict(line.split("\t", 1) for line in listing.splitlines() if "\t" in line)
+    now = time.time()
+    if rows is not None:
+        old = {r["name"]: r for r in before.get("rows") or []} if isinstance(before.get("rows"), list) else {}
+        seconds = now - before.get("at", 0)
+        for r in rows:
+            r["project"] = projects.get(r["name"], "")
+            o = old.get(r["name"])
+            ok = o is not None and 0.5 < seconds < 120
+            # megabytes a second since the answer before; nothing yet for a container first seen now
+            r["netMbps"] = round(max(0.0, r["net"] - o["net"]) / seconds / 2**20, 2) if ok else 0.0
+            r["diskMbps"] = round(max(0.0, r["block"] - o["block"]) / seconds / 2**20, 2) if ok else 0.0
+    try:
+        tmp = f"{path}.{os.getpid()}"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump({"at": now, "rows": rows}, fh)
+        os.replace(tmp, path)
+    except OSError:
+        pass
+    return 0
+
+
+def containers(cache_dir):
+    """The last answer about the containers (a list of rows), or None when there is none recent enough or
+    Docker is not here. Starts a background refresh when the answer is getting old."""
+    path = os.path.join(cache_dir, "containers.json")
+    cached = read_json(path)
+    age = time.time() - cached.get("at", 0) if isinstance(cached, dict) else None
+    if age is None or age > CONTAINERS_FRESH:
+        try:
+            quiet = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
+            if os.name == "nt":
+                # No window, and no tie to the process that asked: whoever reads this script's output must
+                # not be kept waiting for the refresh.
+                quiet["creationflags"] = 0x00000008 | 0x00000200 | 0x08000000
+            else:
+                quiet["start_new_session"] = True
+            subprocess.Popen([sys.executable, os.path.abspath(__file__), "--refresh-containers", cache_dir], **quiet)
+        except OSError:
+            pass
+    if age is None or age > CONTAINERS_STALE:
+        return None
+    return cached.get("rows")
+
+
+def group_of(row, configured):
+    """The group a container is shown under: the first configured group one of whose fragments its name
+    contains; else GATE for a throwaway gate database; else its compose project; else OTH."""
+    name = row["name"].lower()
+    for label, fragments in configured:
+        if any(f and f.lower() in name for f in fragments):
+            return label
+    if name.startswith("gates-pg-"):
+        return "GATE"
+    project = (row.get("project") or "").strip()
+    return project[:6].upper().rstrip("-_. ") or "OTH" if project else "OTH"
+
+
+def breakdown(rows, configured, busy_cores, used_gb, disk_mbps, net_mbps):
+    """Who is using the machine, by group: processors, gigabytes of memory, and megabytes a second of disk
+    and network. HOST is what the containers do not account for. None when there is nothing to break down."""
+    if not rows:
+        return None
+    sums = {}
+    for r in rows:
+        g = sums.setdefault(group_of(r, configured), {"cpu": 0.0, "mem": 0.0, "disk": 0.0, "net": 0.0})
+        g["cpu"] += r.get("cpu", 0.0)
+        g["mem"] += r.get("mem", 0.0) / 2**30
+        g["disk"] += r.get("diskMbps", 0.0)
+        g["net"] += r.get("netMbps", 0.0)
+    # Configured groups first, in their order; then the busiest of the rest. At most four, the rest as OTH.
+    first = [label for label, _ in configured if label in sums]
+    rest = sorted((k for k in sums if k not in first and k != "OTH"), key=lambda k: -(sums[k]["cpu"] + sums[k]["mem"] / 4))
+    order = (first + rest)[:4]
+    other = sums.pop("OTH", {"cpu": 0.0, "mem": 0.0, "disk": 0.0, "net": 0.0})
+    for k in list(sums):
+        if k not in order:
+            for key in other:
+                other[key] += sums[k][key]
+    if any(other.values()):
+        order.append("OTH")
+        sums["OTH"] = other
+    out = {"order": order + ["HOST"], "cpu": {}, "mem": {}, "disk": {}, "net": {}}
+    for k in order:
+        for key in ("cpu", "mem", "disk", "net"):
+            out[key][k] = round(sums[k][key], 2)
+    host_of = lambda total, key: round(max(0.0, total - sum(out[key].values())), 2) if total is not None else 0.0
+    out["cpu"]["HOST"] = host_of(busy_cores, "cpu")
+    out["mem"]["HOST"] = host_of(used_gb, "mem")
+    out["disk"]["HOST"] = host_of(disk_mbps, "disk")
+    out["net"]["HOST"] = host_of(net_mbps, "net")
+    return out
 
 
 def user_cache():
@@ -710,10 +885,12 @@ def snapshot(start, queue_override, with_ci):
     return {"now": NOW, "installed": True, "repo": os.path.basename(main), "queue": queue,
             "branch": branch, "halving": halving, "limit": (halving + 1) // 2 if halving > 0 else cap,
             "entries": entries, "train": train, "prequeue": before, "needsFixing": needs, "landings": landings,
-            "mainCi": ci, "host": host(cache_dir, top), "keepWarm": keep_warm()}
+            "mainCi": ci, "host": host(cache_dir, top, panel_groups(top)), "keepWarm": keep_warm()}
 
 
 def main(argv):
+    if len(argv) == 2 and argv[0] == "--refresh-containers":
+        return refresh_containers(argv[1])
     opts = {"--repo": os.getcwd(), "--queue": ""}
     with_ci, i = True, 0
     while i < len(argv):

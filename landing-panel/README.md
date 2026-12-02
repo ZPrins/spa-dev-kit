@@ -13,6 +13,7 @@ working in. It answers "where is my branch?" without reading a log.
 | Whether `main`'s hosted CI is green (a red one blocks every landing) | `gh`, at most once a minute |
 | Keep-warm, when that plugin is installed: open sessions, how many needed a ping, the last hour's pings, when the next is due | a small status file each session writes |
 | The machine: processor use (with the load average on Linux), memory, how full the repository's disk is, how fast the disks are reading and writing, and network speed | the operating system |
+| Who is using the machine: each of those four broken down by group of containers, and what no container accounts for | Docker, read in the background |
 
 It reads only what the landing train writes down, so it never guesses. It reads; it changes nothing.
 
@@ -36,6 +37,29 @@ It needs the landing train in the repository ([`../landing/`](../landing/README.
 - A toast appears when a branch leaves the queue, when a train goes red, and when a branch is refused.
 
 Each session that has the plugin polls every 3 seconds; one poll takes about 30 ms.
+
+## Who is using the machine
+
+When Docker is running, a key appears under each of the four machine lines, and the CPU and RAM bars
+are cut into colours:
+
+```
+CPU  ████████░░░░  37% of 12 cores  ·  load 4.4
+     ■SHOP 3.0  ■GATE 2.0  ■OTH 0.3  ■HOST 2.8  cores
+```
+
+A group is a compose project, by default, so a stack started with `docker compose` shows under its
+project name. `GATE` is a gate's throwaway database, `OTH` is every other container, and `HOST` is
+what no container accounts for: your editor, the gates' own build and test processes, everything
+else. To name your own groups, by fragments of container names, add to `.claude/dev-kit.json`:
+
+```json
+{ "panel_groups": { "APP": ["shop-api", "shop-web"], "DB": ["postgres"] } }
+```
+
+Docker takes two or three seconds to answer, so the panel never waits for it: it shows the last
+answer and fetches the next in the background. The breakdown appears a few seconds after the pane
+opens, and is a few seconds behind the line above it.
 
 ## Limits
 

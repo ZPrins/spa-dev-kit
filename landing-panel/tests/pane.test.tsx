@@ -188,6 +188,54 @@ test('a reader from before the disk and network lines still draws all four', asy
   await ui.unmount()
 })
 
+// Who is using the machine: one set of figures, drawn in a Linux session and in a Windows one. The keys
+// under the four host lines must be the same on both; only the load average differs, on the CPU line itself.
+const GROUPS = {
+  order: ['SHOP', 'GATE', 'OTH', 'HOST'],
+  cpu: { SHOP: 3, GATE: 2, OTH: 0.25, HOST: 2.75 },
+  mem: { SHOP: 7, GATE: 1, OTH: 0.5, HOST: 11.5 },
+  disk: { SHOP: 7, GATE: 2, OTH: 0, HOST: 3 },
+  net: { SHOP: 4.5, GATE: 0, OTH: 0, HOST: 0.5 },
+}
+const KEYS = [
+  '■SHOP 3.0  ■GATE 2.0  ■OTH 0.3  ■HOST 2.8  cores',
+  '■SHOP 7.0  ■GATE 1.0  ■OTH 0.5  ■HOST 12  GB',
+  '■SHOP 7.0  ■GATE 2.0  ■OTH 0.0  ■HOST 3.0  MB/s',
+  '■SHOP 4.5  ■GATE 0.0  ■OTH 0.0  ■HOST 0.5  MB/s',
+]
+const keysOf = async (ui: { find: (q: { type: 'Text'; text: RegExp }) => Promise<{ text?: string } | undefined> }) =>
+  Promise.all([/■SHOP 3\.0 .*cores$/, /■SHOP 7\.0 .*GB$/, /■SHOP 7\.0 .*MB\/s$/, /■SHOP 4\.5 .*MB\/s$/].map(async q => (await ui.find({ type: 'Text', text: q }))?.text ?? 'MISSING'))
+
+test('on Linux, with containers running, each host line has a key that says who is using the machine', async ($, on) => {
+  const { clock } = engine(on, { ...IDLE, host: { ...IDLE.host!, groups: GROUPS } })
+  await $.session.start({ cwd: '/work/shop', surface: 'terminal', isInteractive: true })
+  await clock.settle()
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const keys = await keysOf(ui)
+  KEYS.forEach((want, i) => expect(keys[i]).toContain(want))
+  await ui.unmount()
+})
+
+test('on Windows the keys are the same as on Linux', async ($, on) => {
+  const { clock } = engine(on, { ...IDLE, host: { ...IDLE.host!, load: null, groups: GROUPS } })
+  await $.session.start({ cwd: 'C:\\work\\shop', surface: 'vscode', isInteractive: true })
+  await clock.settle()
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  const keys = await keysOf(ui)
+  KEYS.forEach((want, i) => expect(keys[i]).toContain(want))
+  await ui.unmount()
+})
+
+test('without containers the host lines have no key under them', async ($, on) => {
+  const { clock } = engine(on, IDLE)
+  await $.session.start({ cwd: '/work/shop', surface: 'terminal', isInteractive: true })
+  await clock.settle()
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: /■HOST/ })).toBeUndefined()
+  expect((await ui.find({ type: 'Text', text: /CPU/ }))?.text ?? 'NOTHING').toContain('25% of 8 cores')
+  await ui.unmount()
+})
+
 test('the keep-warm section says who needed a ping, the pings of the last hour and the next one', async ($, on) => {
   const nowS = Date.now() / 1000
   const { clock } = engine(on, { ...IDLE, keepWarm: { sessions: 9, pinged: 2, sent: 9, replied: 9, lastAt: nowS - 120, nextAt: nowS + 302 } })

@@ -218,29 +218,66 @@ export const register: Register = on => {
     const netKnown = !!net && net.downMbps !== null && net.upMbps !== null
     const rate = (v: number) => (v < 10 ? v.toFixed(1) : v.toFixed(0))
     const emptyBar = <Text dimColor>{'░'.repeat(barW)}</Text>
+    // Who is using the machine: the containers by group (a compose project, or the groups the project
+    // names in its settings), and HOST for what no container accounts for. The CPU and RAM bars are cut
+    // into the groups' colours; under each of the four lines a key gives every group's figure.
+    const groups = host?.groups ?? null
+    const PALETTE = ['#4caf50', '#ff9800', '#42a5f5', '#ab47bc', '#26a69a']
+    const HOST_COLOR = '#9e9e9e'
+    const colorOf = (name: string, i: number) => (name === 'HOST' ? HOST_COLOR : PALETTE[i % PALETTE.length] ?? HOST_COLOR)
+    const figure = (v: number) => (v < 10 ? v.toFixed(1) : v.toFixed(0))
+    // A bar `filled` cells long (the machine's own figure), cut by each group's share of the groups' sum.
+    const segmented = (values: Record<string, number>, filledRatio: number) => {
+      if (!groups) return bar(filledRatio)
+      const filled = Math.round(Math.min(1, Math.max(0, filledRatio)) * barW)
+      const sum = groups.order.reduce((a2, g) => a2 + (values[g] ?? 0), 0)
+      let used = 0
+      const cells = groups.order.map(g => {
+        const n = sum > 0 ? Math.max(0, Math.min(filled - used, Math.round(((values[g] ?? 0) / sum) * filled))) : 0
+        used += n
+        return n
+      })
+      return (
+        <Text>
+          {groups.order.map((g, i) => <Text key={`seg${g}`} color={colorOf(g, i)}>{'█'.repeat(cells[i] ?? 0)}</Text>)}
+          <Text dimColor>{'░'.repeat(Math.max(0, barW - used))}</Text>
+        </Text>
+      )
+    }
+    const key = (values: Record<string, number> | undefined, unit: string) => (groups && values ? (
+      <Text wrap="truncate-end">
+        <Text>{'     '}</Text>
+        {groups.order.map((g, i) => <Text key={`key${g}`} color={colorOf(g, i)}>{`■${g} ${figure(values[g] ?? 0)}  `}</Text>)}
+        <Text dimColor>{unit}</Text>
+      </Text>
+    ) : null)
     const hostView = host ? (
       <Box flexDirection="column">
         <Text wrap="truncate-end">
           <Text dimColor>{'CPU  '}</Text>
-          {cpuShare !== null ? bar(cpuShare) : emptyBar}
+          {cpuShare !== null ? (groups ? segmented(groups.cpu, cpuShare) : bar(cpuShare)) : emptyBar}
           <Text>{cpuShare !== null ? ` ${Math.round(cpuShare * 100)}% of ${host.cores} cores` : ` not available · ${host.cores} cores`}</Text>
           {load1 !== null ? <Text dimColor>{`  ·  load ${load1.toFixed(1)}`}</Text> : null}
         </Text>
+        {key(groups?.cpu, 'cores')}
         <Text wrap="truncate-end">
           <Text dimColor>{'RAM  '}</Text>
-          {memKnown ? bar(memUsed) : emptyBar}
+          {memKnown ? (groups ? segmented(groups.mem, memUsed) : bar(memUsed)) : emptyBar}
           <Text>{memKnown ? ` ${((host.memTotalMb - host.memAvailMb) / 1024).toFixed(0)} of ${(host.memTotalMb / 1024).toFixed(0)} GB` : ' not available'}</Text>
         </Text>
+        {key(groups?.mem, 'GB')}
         <Text wrap="truncate-end">
           <Text dimColor>{'DISK '}</Text>
           {disk ? bar(diskUsed) : emptyBar}
           <Text>{disk ? ` ${(disk.totalGb - disk.freeGb).toFixed(0)} of ${disk.totalGb.toFixed(0)} GB` : ' not available'}</Text>
           <Text dimColor>{disk ? (diskSpeed ? `  ·  read ${rate(disk.readMbps ?? 0)}  write ${rate(disk.writeMbps ?? 0)} MB/s` : '  ·  speed not available') : ''}</Text>
         </Text>
+        {key(groups?.disk, 'MB/s')}
         <Text wrap="truncate-end">
           <Text dimColor>{'NET  '}</Text>
           <Text>{netKnown && net ? `↓ ${rate(net.downMbps ?? 0)}  ↑ ${rate(net.upMbps ?? 0)} MB/s` : 'not available'}</Text>
         </Text>
+        {key(groups?.net, 'MB/s')}
       </Box>
     ) : null
 

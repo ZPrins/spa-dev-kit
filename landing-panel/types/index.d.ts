@@ -86,6 +86,12 @@ export type Host = {
   disk?: { totalGb: number; freeGb: number; readMbps: number | null; writeMbps: number | null } | null
   /** Megabytes a second on the busiest interface since the last look. */
   net?: { downMbps: number | null; upMbps: number | null } | null
+  /**
+   * Who is using the machine: the containers by group, and HOST (last in `order`) for what no container
+   * accounts for. Processors, gigabytes, and megabytes a second. Null without Docker, with no container
+   * running, or before the first background reading has arrived.
+   */
+  groups?: { order: string[]; cpu: Record<string, number>; mem: Record<string, number>; disk: Record<string, number>; net: Record<string, number> } | null
 }
 
 /** What the keep-warm plugin's sessions are doing, summed. Times are seconds since the epoch. */
