@@ -1,7 +1,8 @@
 # spa-dev-kit explained
 
 This page explains what the kit is, how a change lands with it, how it is promoted to the branches
-you release from, how CI fits in, how it behaves on Windows, and what you have to set up. It assumes
+you release from, how CI fits in, what the live panel shows, how it behaves on Windows, and what you
+have to set up. It assumes
 you know git and have used Claude Code, and nothing else about the kit.
 
 | Section | Answers |
@@ -10,6 +11,7 @@ you know git and have used Claude Code, and nothing else about the kit.
 | [How a landing works](#how-a-landing-works) | How a branch reaches the branch your team integrates on |
 | [How promotion works](#how-promotion-works) | How that branch reaches test and production |
 | [How CI works](#how-ci-works) | What decides, what only detects, and how the kit tests itself |
+| [The landing train panel](#the-landing-train-panel) | What the live pane shows, including who is using the machine and keep-warm |
 | [Windows](#windows) | What works there, what it needs, what is different |
 | [What you need to set up](#what-you-need-to-set-up) | The steps, and how to check them |
 
@@ -241,6 +243,79 @@ endings breaking the scripts, and two Linux-only tools the train depended on.
 A change to documentation alone (every changed file ends in `.md` or `.txt`, or is under `docs/`)
 runs only the quick gates, in the kit and in your project.
 
+## The landing train panel
+
+`land-train-panel` is an optional Claude Code plugin. It draws a pane beside the chat that shows the
+landing train as it runs. It reads what the train writes down and what the machine reports; it
+changes nothing.
+
+The pane opens by itself when you start a Claude session in a repository that has the landing train,
+whether or not anyone is landing. `/landing-train` opens it by hand. Each session looks every 3
+seconds.
+
+### What it shows
+
+| Section | What it tells you |
+|---|---|
+| The train | Which branches ride it, which gate is running, which have passed, and how long it has taken |
+| The queue | Who is waiting, who is still in the checks before the queue, and whether a train went red |
+| Recent landings | What landed, what was refused, and how long each took |
+| CI on the landing branch | Whether hosted CI is green; a red one blocks every landing |
+| Keep-warm | Only when the `keep-warm` plugin is installed; see below |
+| The machine | Four lines: CPU, RAM, DISK, NET |
+
+### Who is using the machine
+
+A slow gate has two possible causes: the gate, or a busy machine. The four machine lines answer
+which. When Docker is running, each line gets a key under it that splits the figure by group of
+containers, and the CPU and RAM bars are cut into the same colours:
+
+```
+CPU  ████████░░░░  37% of 12 cores  ·  load 4.4
+     ■SHOP 3.0  ■GATE 2.0  ■OTH 0.3  ■HOST 2.8  cores
+```
+
+| Label | What it is |
+|---|---|
+| A name such as `SHOP` | One group of containers. By default a group is a Docker Compose project. |
+| `GATE` | The throwaway database a gate starts |
+| `OTH` | Every other container |
+| `HOST` | What no container accounts for: your editor, the gates' own build and test processes, everything else |
+
+At most four groups are named, the busiest first; the rest are counted under `OTH`.
+
+To name your own groups, by fragments of container names, add this to `.claude/dev-kit.json`:
+
+```json
+{ "panel_groups": { "APP": ["shop-api", "shop-web"], "DB": ["postgres"] } }
+```
+
+Two things to know:
+
+- **The breakdown arrives a few seconds late.** Docker takes two or three seconds to answer, so the
+  pane never waits for it. It shows the last answer and fetches the next one in the background. The
+  first look after the pane opens has no breakdown.
+- **No Docker, no breakdown.** The four lines are still drawn, without keys.
+
+### The keep-warm section
+
+`keep-warm` is another optional plugin. A conversation's prompt cache lapses about an hour after
+its last request, and the next message then pays for the whole conversation again at full price.
+`keep-warm` sends one small request after 50 minutes of idleness, which renews the cache at the
+much lower cache-read price. **It costs tokens while a session sits idle.** It stops after 12 pings
+in a row with no request from you, and at once if a ping finds the cache already cold.
+
+Each session with `keep-warm` writes a small status file in your user cache folder. The panel adds
+them up and shows three rows:
+
+1. how many sessions are open, and how many of them have needed a ping;
+2. how many pings were sent in the last hour;
+3. when the next ping is due.
+
+So you can see what the idle sessions on your machine are costing without opening each one. The
+section is absent when `keep-warm` is not installed. Details and limits:
+[`personal/README.md`](../personal/README.md).
+
 ## Windows
 
 Everything in the kit runs on Windows as well as Linux.
@@ -249,7 +324,7 @@ Everything in the kit runs on Windows as well as Linux.
 |---|---|
 | Guard hooks, rule cards, optional add-ons | Works; tested on every push |
 | Landing train, promotion | Works in Git Bash; tested on every push with the same tests as Linux |
-| Landing train panel | Its data reader is tested on every push, including against a real landing |
+| Landing train panel | Works; its data reader is tested on every push, including against a real landing |
 | Contracts, installer | Works; run the installer in Git Bash |
 
 ### What the machine needs
@@ -275,7 +350,10 @@ Run the landing commands from Git Bash, or let Claude Code run them: `bash scrip
   Windows converts them by default.
 - **The queue lives in your Temp folder.** Linux uses `/tmp`; Git Bash maps that to the user's Temp
   folder. So a queue is shared by the sessions of one Windows user on one machine.
-- **The panel shows memory and cores**, not load: Windows has no load average.
+- **The panel shows the same lines in the same order**, read from Windows' own counters: CPU, RAM,
+  DISK and NET, the breakdown by group of containers, and the keep-warm section. One figure is
+  missing: the load average, which Windows does not keep. A figure a machine cannot report shows as
+  "not available"; no line is left out.
 - **It is slower.** The train's own test takes about seven times as long on Windows, because
   starting a program costs more there. A real landing spends its time in your gates, so you will
   notice little.
@@ -286,9 +364,13 @@ Automated tests cover the code. A person on a Windows machine has confirmed one 
 live Claude Code session inside Cursor, with `dev-guards` installed, the `git stash` test below was
 refused by the guard, with uncommitted changes in the repository left untouched.
 
+A person on Windows has also seen the pane draw, in an earlier version that showed less.
+
 Still not done by a person on Windows:
 
-- seeing the landing train panel;
+- seeing the pane as it is now, with the breakdown by group of containers and the keep-warm section;
+- the breakdown against Docker Desktop running Linux containers (the automated Windows tests have
+  no Linux containers to measure);
 - landing a real project's branch, with real build and test tools as the gates;
 - a promotion.
 
@@ -405,6 +487,7 @@ guard was written for, and it is harmless to try in a clean repository.
 | Every setting, and what each guard refuses | [`README.md`](../README.md) |
 | Change classes, the red-train rules, the landing policy, promotion | [`landing/README.md`](../landing/README.md) |
 | What the panel shows and its limits | [`landing-panel/README.md`](../landing-panel/README.md) |
+| What keep-warm costs and when it stops | [`personal/README.md`](../personal/README.md) |
 | Why each step of the train exists | The header of [`landing/land.sh`](../landing/land.sh) |
 | Why each guard exists and what it does not cover | The header of each file in [`plugin/hooks/`](../plugin/hooks/) |
 | The rules themselves | [`contracts/README.md`](../contracts/README.md) |
