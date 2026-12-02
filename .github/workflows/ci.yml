@@ -39,7 +39,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           for f in ci-green-guard gh-provenance-guard provenance shell_parse; do
-            python "plugin/hooks/$f.py" --selftest | tail -1
+            python "plugin/hooks/$f.py" --selftest | grep -E "^FAIL|passed$"
           done
       - name: The launcher finds a Python and the cards load
         if: ${{ !cancelled() }}
@@ -85,6 +85,8 @@ jobs:
           done
       - name: Landing train self-test
         if: ${{ !cancelled() }}
+        env:
+          LAND_TEST_SHOW_LOGS: "1"
         run: bash landing/check-land-train.sh
       - name: Gate runner on a throwaway repository
         if: ${{ !cancelled() }}

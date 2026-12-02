@@ -53,7 +53,7 @@ put() {
 for part in "${PARTS[@]}"; do
   case "$part" in
     landing)
-      for f in "$KIT"/landing/*; do
+      for f in "$KIT"/landing/* "$KIT"/landing/.gitattributes; do     # the dot file keeps the scripts LF on Windows
         [[ -f "$f" ]] || continue
         put "$f" "scripts/landing/$(basename "$f")"
       done ;;

@@ -1,0 +1,3 @@
+# The landing scripts are run by bash and Python. A checkout with Windows line endings (core.autocrlf) breaks
+# a bash script at its first line, so everything in this folder is LF on every machine.
+* text eol=lf

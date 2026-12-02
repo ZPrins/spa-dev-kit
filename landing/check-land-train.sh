@@ -40,6 +40,15 @@ PIDS=()
 
 cleanup() {
   for pid in "${PIDS[@]:-}"; do [[ -n "$pid" ]] && kill "$pid" 2>/dev/null; done
+  # LAND_TEST_SHOW_LOGS=1: what the first failing landings printed, for a run nobody can look into (CI).
+  if [[ "${LAND_TEST_SHOW_LOGS:-}" == 1 && "$FAILS" -gt 0 ]]; then
+    local shown=0 log
+    for log in "$WORK"/*/*.log; do
+      [[ -f "$log" ]] && grep -q 'REFUSED' "$log" || continue
+      echo "---- $log"; sed 's/\x1b\[[0-9;]*m//g' "$log" | tail -n 25
+      shown=$((shown + 1)); [[ "$shown" -ge 4 ]] && break
+    done
+  fi
   rm -rf "$WORK"
 }
 trap cleanup EXIT
@@ -67,6 +76,7 @@ new_case() {
     cp "$LAND_SUMMARY" scripts/landing/land-summary.py
     cp "$LAND_LOCK_PY" scripts/landing/land-lock.py
     cp "$LAND_ENV" scripts/landing/land-env.sh
+    cp "$HERE/.gitattributes" scripts/landing/.gitattributes     # LF for the scripts, whatever core.autocrlf says
     # The gates the stub declares, and the paths blame reads as each one's area.
     printf 'backend | full | Backend/,Testing/Backend/ | true\ndb | full | Backend/,Testing/Backend/ | true\nfrontend | full | Frontend/ | true\n' > scripts/landing/gates.conf
     mkdir -p Backend/Migrations

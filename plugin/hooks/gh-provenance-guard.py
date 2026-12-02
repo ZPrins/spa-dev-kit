@@ -387,8 +387,9 @@ def selftest() -> int:
     import tempfile
 
     tmp = tempfile.mkdtemp(prefix="gh-prov-selftest-")
-    with_line = os.path.join(tmp, "with-line.md")
-    without = os.path.join(tmp, "without.md")
+    # Forward slashes: these paths are typed into shell commands below, where a Windows backslash is an escape.
+    with_line = os.path.join(tmp, "with-line.md").replace("\\", "/")
+    without = os.path.join(tmp, "without.md").replace("\\", "/")
     Path(with_line).write_text(f"Decision recorded.\n\n{SIGNOFF}\n", encoding="utf-8")
     Path(without).write_text("Decision recorded.\n", encoding="utf-8")
 
