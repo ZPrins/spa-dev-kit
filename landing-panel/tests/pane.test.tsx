@@ -9,7 +9,8 @@ const NOW = 1_800_000_000
 const IDLE: Snapshot = {
   now: NOW, installed: true, repo: 'shop', queue: '/tmp/land-queue-1', halving: 0, limit: 6,
   entries: [], train: null, prequeue: [], needsFixing: [], landings: [], mainCi: null,
-  host: { cpu: 0.25, load: [1.5, 1, 1], cores: 8, memTotalMb: 16000, memAvailMb: 8000 },
+  host: { cpu: 0.25, cores: 8, memTotalMb: 16384, memAvailMb: 8192,
+    disk: { totalGb: 931.5, freeGb: 412.2, readMbps: 0.4, writeMbps: 22.26 }, net: { downMbps: 1.65, upMbps: 0.03 } },
 }
 
 const entry = (pid: number, branch: string, inTrain: boolean | null) => ({
@@ -121,65 +122,57 @@ test('a repository with no landing train says so and never opens the pane', asyn
   await ui.unmount()
 })
 
-test('on Windows the host shows processor use and memory, with no load average', async ($, on) => {
-  const { clock } = engine(on, { ...IDLE, host: { cpu: 0.37, load: null, cores: 12, memTotalMb: 32768, memAvailMb: 16384 } })
+// The host section is the same four lines on Linux and on Windows. What differs between the two systems is
+// only where the reader gets each figure, so these tests give the pane one snapshot and a path of each kind.
+const hostLines = async (ui: { find: (q: { type: 'Text'; text: RegExp }) => Promise<{ text?: string } | undefined> }) =>
+  Promise.all([/CPU/, /RAM/, /DISK/, /NET/].map(async label => (await ui.find({ type: 'Text', text: label }))?.text ?? 'MISSING'))
+
+test('the host is the same four lines, in a Windows session and in a Linux one', async ($, on) => {
+  const { clock } = engine(on, IDLE)
   await $.session.start({ cwd: 'C:\\work\\shop', surface: 'vscode', isInteractive: true })
   await clock.settle()
-  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
-  expect((await ui.find({ type: 'Text', text: /CPU/ }))?.text ?? 'NOTHING').toContain('37% of 12 cores')
-  expect((await ui.find({ type: 'Text', text: /CPU/ }))?.text ?? 'NOTHING').not.toContain('load')
-  expect((await ui.find({ type: 'Text', text: /RAM/ }))?.text ?? 'NOTHING').toContain('16 of 32 GB')
-  await ui.unmount()
+  const seen: string[][] = []
+  for (const surface of ['vscode', 'terminal', 'desktop'] as const) {
+    const ui = await $.ui.mount({ ...PANE, surface })
+    seen.push(await hostLines(ui))
+    await ui.unmount()
+  }
+  expect(seen[0]![0]).toContain('25% of 8 cores')
+  expect(seen[0]![0]).not.toContain('load')
+  expect(seen[0]![1]).toContain('8 of 16 GB')
+  expect(seen[0]![2]).toContain('519 of 932 GB')
+  expect(seen[0]![2]).toContain('read 0.4  write 22 MB/s')
+  expect(seen[0]![3]).toContain('↓ 1.6  ↑ 0.0 MB/s')
+  expect(seen[1]).toEqual(seen[0])
+  expect(seen[2]).toEqual(seen[0])
 })
 
-test('on Linux the host shows processor use with the load average beside it', async ($, on) => {
-  const { clock } = engine(on, IDLE)
+test('a figure the machine does not report shows as not available, and no line goes missing', async ($, on) => {
+  const { clock } = engine(on, {
+    ...IDLE,
+    host: { cpu: null, cores: 4, memTotalMb: 8192, memAvailMb: 4096,
+      disk: { totalGb: 500, freeGb: 100, readMbps: null, writeMbps: null }, net: null },
+  })
   await $.session.start({ cwd: '/work/shop', surface: 'terminal', isInteractive: true })
   await clock.settle()
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  expect((await ui.find({ type: 'Text', text: /CPU/ }))?.text ?? 'NOTHING').toContain('25% of 8 cores')
-  expect((await ui.find({ type: 'Text', text: /CPU/ }))?.text ?? 'NOTHING').toContain('load 1.5')
+  const lines = await hostLines(ui)
+  expect(lines[0]).toContain('not available · 4 cores')
+  expect(lines[1]).toContain('4 of 8 GB')
+  expect(lines[2]).toContain('400 of 500 GB')
+  expect(lines[2]).toContain('speed not available')
+  expect(lines[3]).toContain('not available')
   await ui.unmount()
 })
 
-test('the host shows how full the disk is, its speed, and the network', async ($, on) => {
-  const { clock } = engine(on, {
-    ...IDLE,
-    host: { cpu: 0.5, load: null, cores: 8, memTotalMb: 16384, memAvailMb: 8192,
-      disk: { totalGb: 931.5, freeGb: 412.2, readMbps: 0.4, writeMbps: 22.26 }, net: { downMbps: 1.65, upMbps: 0.03 } },
-  })
-  await $.session.start({ cwd: 'C:\\work\\shop', surface: 'vscode', isInteractive: true })
+test('a reader from before the disk and network lines still draws all four', async ($, on) => {
+  const { clock } = engine(on, { ...IDLE, host: { cores: 4, memTotalMb: 8192, memAvailMb: 4096 } })
+  await $.session.start({ cwd: '/work/shop', surface: 'terminal', isInteractive: true })
   await clock.settle()
-  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
-  const diskLine = (await ui.find({ type: 'Text', text: /DISK/ }))?.text ?? 'NOTHING'
-  expect(diskLine).toContain('519 of 932 GB')
-  expect(diskLine).toContain('read 0.4  write 22 MB/s')
-  expect((await ui.find({ type: 'Text', text: /NET/ }))?.text ?? 'NOTHING').toContain('↓ 1.6  ↑ 0.0 MB/s')
-  await ui.unmount()
-})
-
-test('a disk that reports no speed shows how full it is, and a machine with no network figure shows no network line', async ($, on) => {
-  const { clock } = engine(on, {
-    ...IDLE,
-    host: { cpu: 0.5, load: null, cores: 8, memTotalMb: 16384, memAvailMb: 8192,
-      disk: { totalGb: 500, freeGb: 100, readMbps: null, writeMbps: null }, net: null },
-  })
-  await $.session.start({ cwd: 'C:\\work\\shop', surface: 'vscode', isInteractive: true })
-  await clock.settle()
-  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
-  const diskLine = (await ui.find({ type: 'Text', text: /DISK/ }))?.text ?? 'NOTHING'
-  expect(diskLine).toContain('400 of 500 GB')
-  expect(diskLine).not.toContain('MB/s')
-  expect(await ui.find({ type: 'Text', text: /NET/ })).toBeUndefined()
-  await ui.unmount()
-})
-
-test('a reader too old to report processor use still draws the host', async ($, on) => {
-  const { clock } = engine(on, { ...IDLE, host: { load: null, cores: 4, memTotalMb: 8192, memAvailMb: 4096 } })
-  await $.session.start({ cwd: 'C:\\work\\shop', surface: 'vscode', isInteractive: true })
-  await clock.settle()
-  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
-  expect((await ui.find({ type: 'Text', text: /CPU/ }))?.text ?? 'NOTHING').toContain('not measured · 4 cores')
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const lines = await hostLines(ui)
+  expect(lines.filter(l => l === 'MISSING')).toEqual([])
+  expect(lines[2]).toContain('not available')
   await ui.unmount()
 })
 

@@ -206,41 +206,41 @@ export const register: Register = on => {
         </Text>
       )
     }
-    // Processor use is read on every system; a load average only where the system has one (not Windows).
+    // The machine, in four lines that are the same on Linux and on Windows: always these four, always in
+    // this order, each with "not available" in place of a figure the machine does not report. Nothing
+    // here exists on one system only (so no load average: Windows has none).
     const cpuShare = host && typeof host.cpu === 'number' ? host.cpu : null
-    const load1 = host?.load ? (host.load[0] ?? 0) : null
-    const memUsed = host && host.memTotalMb > 0 ? 1 - host.memAvailMb / host.memTotalMb : 0
-    // The disk is the one the repository is on. Its speed and the network's are megabytes a second since
-    // the last look; either is left out where the machine does not report it.
-    const disk = host?.disk ?? null
+    const memKnown = !!host && host.memTotalMb > 0
+    const memUsed = host && memKnown ? 1 - host.memAvailMb / host.memTotalMb : 0
+    const disk = host?.disk ?? null                      // the disk the repository is on
     const diskUsed = disk && disk.totalGb > 0 ? 1 - disk.freeGb / disk.totalGb : 0
-    const net = host?.net ?? null
+    const diskSpeed = disk && disk.readMbps !== null && disk.writeMbps !== null
+    const net = host?.net ?? null                        // the busiest interface
+    const netKnown = !!net && net.downMbps !== null && net.upMbps !== null
     const rate = (v: number) => (v < 10 ? v.toFixed(1) : v.toFixed(0))
+    const emptyBar = <Text dimColor>{'░'.repeat(barW)}</Text>
     const hostView = host ? (
       <Box flexDirection="column">
         <Text wrap="truncate-end">
           <Text dimColor>{'CPU  '}</Text>
-          {cpuShare !== null ? bar(cpuShare) : <Text dimColor>{'░'.repeat(barW)}</Text>}
-          <Text>{cpuShare !== null ? ` ${Math.round(cpuShare * 100)}% of ${host.cores} cores` : ` not measured · ${host.cores} cores`}</Text>
-          {load1 !== null ? <Text dimColor>{`  ·  load ${load1.toFixed(1)}`}</Text> : null}
+          {cpuShare !== null ? bar(cpuShare) : emptyBar}
+          <Text>{cpuShare !== null ? ` ${Math.round(cpuShare * 100)}% of ${host.cores} cores` : ` not available · ${host.cores} cores`}</Text>
         </Text>
         <Text wrap="truncate-end">
-          <Text dimColor>{'RAM  '}</Text>{bar(memUsed)}
-          <Text>{` ${((host.memTotalMb - host.memAvailMb) / 1024).toFixed(0)} of ${(host.memTotalMb / 1024).toFixed(0)} GB`}</Text>
+          <Text dimColor>{'RAM  '}</Text>
+          {memKnown ? bar(memUsed) : emptyBar}
+          <Text>{memKnown ? ` ${((host.memTotalMb - host.memAvailMb) / 1024).toFixed(0)} of ${(host.memTotalMb / 1024).toFixed(0)} GB` : ' not available'}</Text>
         </Text>
-        {disk ? (
-          <Text wrap="truncate-end">
-            <Text dimColor>{'DISK '}</Text>{bar(diskUsed)}
-            <Text>{` ${(disk.totalGb - disk.freeGb).toFixed(0)} of ${disk.totalGb.toFixed(0)} GB`}</Text>
-            <Text dimColor>{disk.readMbps !== null && disk.writeMbps !== null ? `  ·  read ${rate(disk.readMbps)}  write ${rate(disk.writeMbps)} MB/s` : ''}</Text>
-          </Text>
-        ) : null}
-        {net ? (
-          <Text wrap="truncate-end">
-            <Text dimColor>{'NET  '}</Text>
-            <Text>{`↓ ${rate(net.downMbps ?? 0)}  ↑ ${rate(net.upMbps ?? 0)} MB/s`}</Text>
-          </Text>
-        ) : null}
+        <Text wrap="truncate-end">
+          <Text dimColor>{'DISK '}</Text>
+          {disk ? bar(diskUsed) : emptyBar}
+          <Text>{disk ? ` ${(disk.totalGb - disk.freeGb).toFixed(0)} of ${disk.totalGb.toFixed(0)} GB` : ' not available'}</Text>
+          <Text dimColor>{disk ? (diskSpeed ? `  ·  read ${rate(disk.readMbps ?? 0)}  write ${rate(disk.writeMbps ?? 0)} MB/s` : '  ·  speed not available') : ''}</Text>
+        </Text>
+        <Text wrap="truncate-end">
+          <Text dimColor>{'NET  '}</Text>
+          <Text>{netKnown && net ? `↓ ${rate(net.downMbps ?? 0)}  ↑ ${rate(net.upMbps ?? 0)} MB/s` : 'not available'}</Text>
+        </Text>
       </Box>
     ) : null
 

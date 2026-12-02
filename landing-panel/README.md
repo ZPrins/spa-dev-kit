@@ -38,9 +38,9 @@ Each session that has the plugin polls every 3 seconds; one poll takes about 30 
 
 ## Limits
 
-- It runs on Linux and on Windows. Which landings are alive is read from the locks the landing train
-  holds, so it needs the kit's `land.sh` from the version that writes them. Windows has no load
-  average, so the host lines show processor use and memory there, without it.
+- It looks and works the same on Linux and on Windows: the same lines in the same order, read from the
+  same files and locks. A figure a machine does not report shows as "not available"; no line is left
+  out. It needs the kit's `land.sh` from the version that writes the locks it reads.
 - One host: the queue lives in `/tmp` on the machine that lands, so the panel shows that machine's train.
 - A gate's usual time is the median of its last five runs on this host; until a gate has run once,
   its bar has no scale.
