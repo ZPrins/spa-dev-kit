@@ -39,6 +39,37 @@ keep the waste bounded:
 
 Your next request starts it again in every case. Closing the session ends it.
 
-Each session writes a small status file, one per session, in your user cache folder
-(`spa-dev-kit/keep-warm/`). The landing train panel reads them to show a keep-warm section: how many
-sessions are open, how many needed a ping, and when the next is due.
+## keep-warm in the landing train panel
+
+`/keep-warm` covers one session. To see every session on the machine at once, install the
+[landing train panel](../landing-panel/README.md) as well. It adds a keep-warm section:
+
+```
+Keep-warm  4 open sessions · 3 warm from use, 1 needed a ping
+  pings, 1 h 2 (2 ok) · last at 14:05
+  next ping  14:55 (in 23:10) if the idlest session stays idle
+```
+
+| Row | What it tells you |
+|---|---|
+| Heading | How many sessions are open. "Warm from use" means you used the session recently enough that it needed no ping. "Needed a ping" means it sat idle and was pinged in the last hour. |
+| `pings, 1 h` | Pings sent in the last hour over all sessions, how many were answered, and when the last one went out. A ping that got no answer shows as `FAILED`. |
+| `next ping` | When the next ping goes out if the idlest session stays idle. "None due" means no open session is waiting for one. |
+
+Each ping costs tokens, so the `pings, 1 h` row is the one to watch: it is what your idle sessions
+cost in the last hour.
+
+How it works, and what follows from that:
+
+- Each session with `keep-warm` writes a small status file, one per session, in your user cache
+  folder under `spa-dev-kit/keep-warm/`. The panel only reads them.
+- The section covers the sessions of one user on one machine, in any repository.
+- The section is absent when no session has `keep-warm`. Without the panel, `keep-warm` works the
+  same; only the section is missing.
+- A session counts as open while it has rewritten its file in the last eleven minutes. A file left
+  by a session closed for a day is deleted.
+- Both plugins must be up to date: `keep-warm` 0.2.0 or later writes the file, and
+  `land-train-panel` 0.7.0 or later reads it.
+
+Not tried yet: two real sessions pinging on one machine, and any of it seen by a person on Windows.
+The automated tests cover the file, the sums and the drawing, on Linux and Windows.
