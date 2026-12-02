@@ -282,11 +282,15 @@ Run the landing commands from Git Bash, or let Claude Code run them: `bash scrip
 
 ### What has not been tried on Windows
 
-Automated tests cover the code. Two things need a person on a Windows machine, and neither has been
-done yet:
+Automated tests cover the code. A person on a Windows machine has confirmed one thing so far: in a
+live Claude Code session inside Cursor, with `dev-guards` installed, the `git stash` test below was
+refused by the guard, with uncommitted changes in the repository left untouched.
 
-- a live Claude Code session with the plugins installed, including how the panel looks;
-- landing a real project's branch, with real build and test tools as the gates.
+Still not done by a person on Windows:
+
+- seeing the landing train panel;
+- landing a real project's branch, with real build and test tools as the gates;
+- a promotion.
 
 ## What you need to set up
 

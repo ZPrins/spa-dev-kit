@@ -219,8 +219,9 @@ What the plugins do differently there:
 
 Everything in the table is tested on Windows on every push to this repository (the CI badge at the
 top): the hook tests, the launcher, a guard started as Claude Code starts it, the landing train's own
-test and the promotion test. What that does not cover is a live Claude Code session on Windows. To
-check a machine, in Git Bash from a clone of this repository:
+test and the promotion test. Beyond the automated tests, one user has confirmed the guards in a live
+Claude Code session inside Cursor on Windows; a real landing and the panel have not been tried there
+by a person yet. To check a machine, in Git Bash from a clone of this repository:
 
 ```
 python -m unittest discover -s plugin/hooks/tests
