@@ -143,8 +143,9 @@ landed last reverts first.
 
 Requires bash 4.4+, git 2.31+, Python 3.9+, and the `gh` CLI unless hosted CI is turned off. It uses no
 Linux-only tool: its locks are held by `land-lock.py`, which works the same on Linux and on Windows.
-Linux is tested on every push. Windows (Git Bash) is being brought up: the lock and the helpers pass
-there, the full train test does not yet.
+Linux and Windows (Git Bash) are both tested on every push. On Windows the train's own test takes about
+seven times as long as on Linux, because starting a process costs more there; a real landing spends
+its time in your gates, not in these scripts.
 
 1. Copy this folder to `scripts/landing/` in your repository (or run the kit's `install.sh`).
 2. Edit `scripts/landing/gates.conf`: one line per gate, `name | quick or full | paths | command`.

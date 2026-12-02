@@ -128,7 +128,7 @@ with `npx skills install`.
 |---|---|
 | `dev-guards` (guards and rule cards), `quiet-output`, `adhd-mode`, `keep-warm` | Yes |
 | Contracts, `install.sh` (run it in Git Bash) | Yes |
-| Landing train | Being brought up. Its lock and helpers pass on Windows; the full train test does not yet (see the CI badge above) |
+| Landing train and promotion | Yes, in Git Bash |
 | Landing train panel | No. It reads Linux's `/proc` |
 
 Windows needs two things on the machine where Claude Code runs:
@@ -146,10 +146,10 @@ What the plugins do differently there:
   quiet. The rule cards and the add-ons stay out of the way.
 - Rule cards match Windows paths (`C:\repo\src\pages\Orders.tsx`) as they match Linux ones.
 
-The Windows behaviour was built from Claude Code's documentation and tested on Linux with the Windows
-conditions simulated (no `python3`, a `python3` that only prints "Python was not found", PowerShell
-payloads, backslash paths). It has not yet been run on a Windows machine. To check one, in Git Bash
-from a clone of this repository:
+Everything in the table is tested on Windows on every push to this repository (the CI badge at the
+top): the hook tests, the launcher, a guard started as Claude Code starts it, the landing train's own
+test and the promotion test. What that does not cover is a live Claude Code session on Windows. To
+check a machine, in Git Bash from a clone of this repository:
 
 ```
 python -m unittest discover -s plugin/hooks/tests

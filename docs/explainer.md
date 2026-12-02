@@ -190,7 +190,7 @@ ever have run on Windows before reaching a Windows user.
 |---|---|---|
 | Guard hooks, rule cards, optional add-ons | Works; tested on every push | Works; tested on every push |
 | Contracts, installer | Works | Works (run the installer in Git Bash) |
-| Landing train | Works; tested on every push, and proven by landing real branches on a real .NET, React and Postgres project | Being brought up. Its lock and helper scripts pass on Windows; the full train test does not pass there yet. Check the CI badge of this repository for the current state |
+| Landing train and promotion | Works; tested on every push, and proven by landing real branches on a real .NET, React and Postgres project | Works in Git Bash; tested on every push with the same tests as Linux. Not yet used on a real project there |
 | Landing train panel | Works | Not available: it reads Linux's `/proc` |
 
 ### Steps
