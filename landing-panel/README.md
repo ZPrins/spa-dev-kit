@@ -11,7 +11,7 @@ working in. It answers "where is my branch?" without reading a log.
 | What needs fixing: each refused branch, its failed gates, failing tests and the next step | the refusal summary land.sh wrote |
 | The last landings | land.sh's history |
 | Whether `main`'s hosted CI is green (a red one blocks every landing) | `gh`, at most once a minute |
-| Load and memory of the machine | the operating system |
+| Processor use and memory of the machine (and the load average, where the system has one) | the operating system |
 
 It reads only what the landing train writes down, so it never guesses. It reads; it changes nothing.
 
@@ -40,7 +40,7 @@ Each session that has the plugin polls every 3 seconds; one poll takes about 30 
 
 - It runs on Linux and on Windows. Which landings are alive is read from the locks the landing train
   holds, so it needs the kit's `land.sh` from the version that writes them. Windows has no load
-  average, so the host line shows memory and cores there.
+  average, so the host lines show processor use and memory there, without it.
 - One host: the queue lives in `/tmp` on the machine that lands, so the panel shows that machine's train.
 - A gate's usual time is the median of its last five runs on this host; until a gate has run once,
   its bar has no scale.

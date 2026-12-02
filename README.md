@@ -114,8 +114,13 @@ If the installer's last lines say the skills were **not fetched**, install Node.
 ### Update
 
 ```
+claude plugin marketplace update spa-dev-kit
 claude plugin update dev-guards@spa-dev-kit
 ```
+
+The first line fetches the kit's current list of plugins; the second updates one plugin. Repeat the
+second for each plugin you have (`land-train-panel`, `quiet-output`, `adhd-mode`, `keep-warm`), then
+open a new Claude chat.
 
 and, for the files in your repository, pull this repository and run `install.sh` again. It leaves
 alone any file you changed, and lists it. Add `--force` to take the kit's version of a file.

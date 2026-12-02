@@ -206,20 +206,21 @@ export const register: Register = on => {
         </Text>
       )
     }
-    const load1 = host?.load ? (host.load[0] ?? 0) : null     // Windows has no load average
+    // Processor use is read on every system; a load average only where the system has one (not Windows).
+    const cpuShare = host && typeof host.cpu === 'number' ? host.cpu : null
+    const load1 = host?.load ? (host.load[0] ?? 0) : null
     const memUsed = host && host.memTotalMb > 0 ? 1 - host.memAvailMb / host.memTotalMb : 0
     const hostView = host ? (
       <Box flexDirection="column">
-        {load1 !== null ? (
-          <Text wrap="truncate-end">
-            <Text dimColor>{'load '}</Text>{bar(load1 / host.cores)}
-            <Text>{` ${load1.toFixed(1)} of ${host.cores} cores`}</Text>
-          </Text>
-        ) : null}
+        <Text wrap="truncate-end">
+          <Text dimColor>{'CPU  '}</Text>
+          {cpuShare !== null ? bar(cpuShare) : <Text dimColor>{'░'.repeat(barW)}</Text>}
+          <Text>{cpuShare !== null ? ` ${Math.round(cpuShare * 100)}% of ${host.cores} cores` : ` not measured · ${host.cores} cores`}</Text>
+          {load1 !== null ? <Text dimColor>{`  ·  load ${load1.toFixed(1)}`}</Text> : null}
+        </Text>
         <Text wrap="truncate-end">
           <Text dimColor>{'RAM  '}</Text>{bar(memUsed)}
           <Text>{` ${((host.memTotalMb - host.memAvailMb) / 1024).toFixed(0)} of ${(host.memTotalMb / 1024).toFixed(0)} GB`}</Text>
-          {load1 === null ? <Text dimColor>{`  ·  ${host.cores} cores`}</Text> : null}
         </Text>
       </Box>
     ) : null

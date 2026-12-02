@@ -73,8 +73,8 @@ export type Landing = {
 }
 export type MainCommit = { sha: string; at: number; subject: string; outcome: 'pass' | 'fail' | 'running' | 'none'; push: number }
 export type MainCi = { state: 'pass' | 'fail' | 'running' | 'none' | 'unknown'; sha: string | null; commits: MainCommit[] }
-/** `load` is null on Windows, which has no load average. */
-export type Host = { load: number[] | null; cores: number; memTotalMb: number; memAvailMb: number }
+/** `cpu` is the share of the processors that is busy, 0 to 1. `load` is null on Windows, which has no load average. */
+export type Host = { cpu?: number | null; load: number[] | null; cores: number; memTotalMb: number; memAvailMb: number }
 
 /** What bin/snapshot.py prints. */
 export type Snapshot = {

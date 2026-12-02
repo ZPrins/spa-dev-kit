@@ -102,6 +102,12 @@ class SnapshotTests(unittest.TestCase):
         self.assertIsNone(s["mainCi"])
         self.assertGreater(s["host"]["memTotalMb"], 0)
         self.assertGreater(s["host"]["cores"], 0)
+        # Processor use is read on Linux and on Windows alike: the first time over a fifth of a second,
+        # after that since the reading before.
+        self.assertIsInstance(s["host"]["cpu"], float)
+        self.assertTrue(0.0 <= s["host"]["cpu"] <= 1.0, s["host"]["cpu"])
+        again = self.read()["host"]["cpu"]
+        self.assertTrue(isinstance(again, float) and 0.0 <= again <= 1.0, again)
 
     @unittest.skipUnless(shutil.which("cksum"), "needs the cksum program land.sh uses")
     def test_the_queue_it_reads_by_default_is_the_one_land_sh_writes(self):

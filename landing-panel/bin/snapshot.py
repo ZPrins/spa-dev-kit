@@ -375,8 +375,61 @@ def main_ci(main, workflow, cache_dir, branch="main"):
     return value
 
 
-def host():
-    """Load and memory of the machine. `load` is None on Windows, which has no load average."""
+def cpu_times():
+    """(busy, total) processor time since the machine started, in one unit; None when it cannot be read."""
+    if os.name == "nt":
+        import ctypes
+
+        class FileTime(ctypes.Structure):
+            _fields_ = [("low", ctypes.c_ulong), ("high", ctypes.c_ulong)]
+
+        idle, kernel, user = FileTime(), FileTime(), FileTime()
+        try:
+            if not ctypes.windll.kernel32.GetSystemTimes(ctypes.byref(idle), ctypes.byref(kernel), ctypes.byref(user)):
+                return None
+        except (AttributeError, OSError):
+            return None
+        value = lambda t: (t.high << 32) | t.low
+        total = value(kernel) + value(user)          # on Windows, kernel time includes idle time
+        return total - value(idle), total
+    fields = (read("/proc/stat") or "").split("\n", 1)[0].split()[1:]
+    try:
+        numbers = [int(x) for x in fields[:8]]
+    except ValueError:
+        return None
+    if len(numbers) < 5:
+        return None
+    return sum(numbers) - numbers[3] - numbers[4], sum(numbers)       # all but idle and waiting on disk
+
+
+def cpu_busy(cache_dir):
+    """The share of the processors that was busy, 0 to 1, since the last time anyone asked (or over a fifth
+    of a second, the first time). None when the machine does not say."""
+    path = os.path.join(cache_dir, "cpu.json")
+    now = cpu_times()
+    if now is None:
+        return None
+    before = read_json(path)
+    if not (before and 0 < NOW - before.get("at", 0) < 60 and now[1] > before.get("total", 0)):
+        time.sleep(0.2)                              # no recent sample to measure from: take two now
+        before = {"busy": now[0], "total": now[1]}
+        now = cpu_times()
+        if now is None or now[1] <= before["total"]:
+            return None
+    share = (now[0] - before["busy"]) / (now[1] - before["total"])
+    try:
+        os.makedirs(cache_dir, exist_ok=True)
+        tmp = f"{path}.{os.getpid()}"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"at": NOW, "busy": now[0], "total": now[1]}, f)
+        os.replace(tmp, path)
+    except OSError:
+        pass
+    return round(min(1.0, max(0.0, share)), 3)
+
+
+def host(cache_dir):
+    """Processor use and memory of the machine. `load` is None on Windows, which has no load average."""
     load, total, avail = None, 0, 0
     if os.name == "nt":
         import ctypes
@@ -406,7 +459,7 @@ def host():
                 total = int(value.split()[0]) // 1024
             elif key == "MemAvailable" and value.split():
                 avail = int(value.split()[0]) // 1024
-    return {"load": load, "cores": os.cpu_count() or 1, "memTotalMb": total, "memAvailMb": avail}
+    return {"cpu": cpu_busy(cache_dir), "load": load, "cores": os.cpu_count() or 1, "memTotalMb": total, "memAvailMb": avail}
 
 
 def snapshot(start, queue_override, with_ci):
@@ -444,7 +497,7 @@ def snapshot(start, queue_override, with_ci):
     return {"now": NOW, "installed": True, "repo": os.path.basename(main), "queue": queue,
             "branch": branch, "halving": halving, "limit": (halving + 1) // 2 if halving > 0 else cap,
             "entries": entries, "train": train, "prequeue": before, "needsFixing": needs, "landings": landings,
-            "mainCi": ci, "host": host()}
+            "mainCi": ci, "host": host(cache_dir)}
 
 
 def main(argv):

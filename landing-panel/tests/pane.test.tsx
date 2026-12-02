@@ -9,7 +9,7 @@ const NOW = 1_800_000_000
 const IDLE: Snapshot = {
   now: NOW, installed: true, repo: 'shop', queue: '/tmp/land-queue-1', halving: 0, limit: 6,
   entries: [], train: null, prequeue: [], needsFixing: [], landings: [], mainCi: null,
-  host: { load: [1.5, 1, 1], cores: 8, memTotalMb: 16000, memAvailMb: 8000 },
+  host: { cpu: 0.25, load: [1.5, 1, 1], cores: 8, memTotalMb: 16000, memAvailMb: 8000 },
 }
 
 const entry = (pid: number, branch: string, inTrain: boolean | null) => ({
@@ -121,14 +121,33 @@ test('a repository with no landing train says so and never opens the pane', asyn
   await ui.unmount()
 })
 
-test('on Windows, where there is no load average, the host shows memory and cores', async ($, on) => {
-  const { clock } = engine(on, { ...IDLE, host: { load: null, cores: 12, memTotalMb: 32768, memAvailMb: 16384 } })
+test('on Windows the host shows processor use and memory, with no load average', async ($, on) => {
+  const { clock } = engine(on, { ...IDLE, host: { cpu: 0.37, load: null, cores: 12, memTotalMb: 32768, memAvailMb: 16384 } })
   await $.session.start({ cwd: 'C:\\work\\shop', surface: 'vscode', isInteractive: true })
   await clock.settle()
   const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  expect((await ui.find({ type: 'Text', text: /CPU/ }))?.text ?? 'NOTHING').toContain('37% of 12 cores')
+  expect((await ui.find({ type: 'Text', text: /CPU/ }))?.text ?? 'NOTHING').not.toContain('load')
   expect((await ui.find({ type: 'Text', text: /RAM/ }))?.text ?? 'NOTHING').toContain('16 of 32 GB')
-  expect((await ui.find({ type: 'Text', text: /RAM/ }))?.text ?? 'NOTHING').toContain('12 cores')
-  expect(await ui.find({ type: 'Text', text: /load / })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('on Linux the host shows processor use with the load average beside it', async ($, on) => {
+  const { clock } = engine(on, IDLE)
+  await $.session.start({ cwd: '/work/shop', surface: 'terminal', isInteractive: true })
+  await clock.settle()
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect((await ui.find({ type: 'Text', text: /CPU/ }))?.text ?? 'NOTHING').toContain('25% of 8 cores')
+  expect((await ui.find({ type: 'Text', text: /CPU/ }))?.text ?? 'NOTHING').toContain('load 1.5')
+  await ui.unmount()
+})
+
+test('a reader too old to report processor use still draws the host', async ($, on) => {
+  const { clock } = engine(on, { ...IDLE, host: { load: null, cores: 4, memTotalMb: 8192, memAvailMb: 4096 } })
+  await $.session.start({ cwd: 'C:\\work\\shop', surface: 'vscode', isInteractive: true })
+  await clock.settle()
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  expect((await ui.find({ type: 'Text', text: /CPU/ }))?.text ?? 'NOTHING').toContain('not measured · 4 cores')
   await ui.unmount()
 })
 
