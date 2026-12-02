@@ -290,8 +290,6 @@ done yet:
 
 ## What you need to set up
 
-## What you need to set up
-
 ### What must be installed
 
 | | Linux | Windows |
