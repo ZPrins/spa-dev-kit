@@ -134,7 +134,8 @@ jobs:
           git add . && git commit -q -m base && git push -q origin main
           git worktree add -q -b change ../wt origin/main
           cd ../wt && git config user.email t@example.invalid && git config user.name t
-          echo x > x.txt && git add x.txt && git commit -q -m "change" -m "Change-Class: REFACTOR"
+          # A code file: a change to documentation alone runs only the quick gates, and the slow one is the point.
+          mkdir -p src && echo "class X {}" > src/X.cs && git add src/X.cs && git commit -q -m "change" -m "Change-Class: REFACTOR"
           bash scripts/landing/land.sh > ../land.log 2>&1 &
           landing=$!
           seen=""
