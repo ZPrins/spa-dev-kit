@@ -77,7 +77,8 @@ Next:
        bash scripts/landing/gates.sh --list
      No hosted CI on main yet? Set "land_main_ci": false in .claude/dev-kit.json.
   2. Contracts: work through "How to adopt this contract" at the end of each file in docs/contracts/.
-  3. Third-party skills: npx skills install
+  3. Third-party skills: this copied only their list. To fetch the 14 skills themselves, run here:
+       npx skills install
   4. In Claude Code, add the plugins:
        /plugin marketplace add ZPrins/spa-dev-kit
        /plugin install dev-guards@spa-dev-kit

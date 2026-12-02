@@ -344,10 +344,14 @@ Still not done by a person on Windows:
    this contract*, listing what to decide for your product. Where your code does not yet meet a
    rule, write "Known gap" beside it instead of leaving a rule nobody follows.
 
-6. **Commit what the installer wrote**, and land your first change with
+6. **Install the third-party skills**, if you want them. The installer copies only their list
+   (`skills-lock.json`). `npx skills install`, run in your repository's root, fetches the fourteen
+   skills themselves, such as `/grill-me`, `/tdd` and `/code-review`. It needs Node.js.
+
+7. **Commit what the installer and the skills step wrote**, and land your first change with
    `bash scripts/landing/land.sh` from a worktree branch.
 
-7. **If you promote:** make sure your hosted CI runs on pushes to the branch you land on, then run
+8. **If you promote:** make sure your hosted CI runs on pushes to the branch you land on, then run
    `bash scripts/landing/promote.sh --status` to see the chain, and promote for the first time. The
    first promotion to a branch that does not exist yet creates it.
 
@@ -360,6 +364,7 @@ Still not done by a person on Windows:
 | Your gates are declared | `bash scripts/landing/gates.sh --list` | your gate names |
 | A guard is active | The `git stash` test, below | Claude reports the command was refused |
 | The chain is set | `bash scripts/landing/promote.sh --status` | One line per branch of your chain |
+| The skills are installed | In a new chat, type `/grill-me` | Claude starts asking questions about a plan, and does not say a skill is missing |
 | The landing scripts work on this machine | `bash scripts/landing/check-land-train.sh` (about 2 minutes on Linux, 12 on Windows) | `[land-train] all passed` |
 
 ### The `git stash` test: are the guards on?

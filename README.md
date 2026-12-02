@@ -82,7 +82,7 @@ starter `CLAUDE.md`, the list of third-party skills and a settings file. It keep
 already have that differs, and it never commits or pushes.
 `bash spa-dev-kit/install.sh --help` lists the parts you can install one at a time.
 
-Then, in your repository:
+Then, in your repository (the installer prints these steps too):
 
 1. **Declare your gates.** Edit `scripts/landing/gates.conf` so each line runs one of your real
    checks. `bash scripts/landing/gates.sh --list` shows what would run.
@@ -97,8 +97,17 @@ Then, in your repository:
 
    Use your own branch names. Leave `promotion_chain` out if you release from the branch you land on.
    No hosted CI yet? Add `"land_main_ci": false`.
-3. **Review and commit** what the installer wrote: `git status`, then commit.
-4. **Land a first change** from a worktree branch: `bash scripts/landing/land.sh`.
+3. **Install the third-party skills.** The installer copies only their list (`skills-lock.json`),
+   not the skills. Fetch them, from your repository's root (this needs Node.js):
+
+   ```
+   npx skills install
+   ```
+
+   That adds fourteen skills, such as `/grill-me`, `/tdd` and `/code-review`, under `.agents/skills/`
+   and `.claude/skills/`. Skip this step if you do not want them.
+4. **Review and commit** what the installer and the step above wrote: `git status`, then commit.
+5. **Land a first change** from a worktree branch: `bash scripts/landing/land.sh`.
 
 [The explainer](docs/explainer.md) walks through what each of these does, and
 [`landing/README.md`](landing/README.md) has the landing and promotion rules.
