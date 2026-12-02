@@ -301,6 +301,7 @@ Still not done by a person on Windows:
 | Git | yes | Git for Windows (it brings Git Bash, which Claude Code uses to run hooks) |
 | Python 3.9 or newer | yes | yes, on `PATH` as `python3`, `python` or `py` |
 | `gh` (the GitHub CLI), signed in | for the CI guard, the provenance guard and the train's check of `main` | the same |
+| Node.js | only for the third-party skills | the same |
 | Your project's own tools | whatever your gates run: the .NET SDK, Node, Docker | the same |
 
 ### Steps
@@ -313,7 +314,11 @@ Still not done by a person on Windows:
    ```
 
    It copies the landing train to `scripts/landing/`, the contracts to `docs/contracts/`, a starter
-   `CLAUDE.md`, and a settings file. It keeps any file you already have, and it never commits.
+   `CLAUDE.md` and a settings file, and fetches fourteen third-party skills such as `/grill-me`,
+   `/tdd` and `/code-review`. It keeps any file you already have, and it never commits.
+
+   The skills need Node.js. Without it the rest is still installed, and the installer's last lines
+   say how to fetch them later (`npx skills install`). `--no-fetch` skips them.
 
 2. **Declare your gates.** Edit `scripts/landing/gates.conf` so each line runs one of your real
    checks. Then run `bash scripts/landing/gates.sh --list` to see what would run, and
@@ -344,14 +349,10 @@ Still not done by a person on Windows:
    this contract*, listing what to decide for your product. Where your code does not yet meet a
    rule, write "Known gap" beside it instead of leaving a rule nobody follows.
 
-6. **Install the third-party skills**, if you want them. The installer copies only their list
-   (`skills-lock.json`). `npx skills install`, run in your repository's root, fetches the fourteen
-   skills themselves, such as `/grill-me`, `/tdd` and `/code-review`. It needs Node.js.
-
-7. **Commit what the installer and the skills step wrote**, and land your first change with
+6. **Commit what the installer wrote**, and land your first change with
    `bash scripts/landing/land.sh` from a worktree branch.
 
-8. **If you promote:** make sure your hosted CI runs on pushes to the branch you land on, then run
+7. **If you promote:** make sure your hosted CI runs on pushes to the branch you land on, then run
    `bash scripts/landing/promote.sh --status` to see the chain, and promote for the first time. The
    first promotion to a branch that does not exist yet creates it.
 

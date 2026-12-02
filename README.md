@@ -29,6 +29,7 @@ files that live in your repository. Each works without the other.
 | Git | On Windows: Git for Windows, which brings Git Bash |
 | Python 3.9 or newer | On `PATH` as `python3`, `python` or `py` |
 | `gh`, the GitHub CLI, signed in | Used by two of the guards and by the landing train |
+| Node.js | Only for the third-party skills the installer fetches |
 | Claude Code | In a terminal, or in an editor such as VS Code or Cursor |
 
 On Windows, read [Windows](#windows) too.
@@ -78,8 +79,12 @@ bash spa-dev-kit/install.sh /path/to/your/repository
 ```
 
 The installer copies the landing train to `scripts/landing/`, the contracts to `docs/contracts/`, a
-starter `CLAUDE.md`, the list of third-party skills and a settings file. It keeps any file you
-already have that differs, and it never commits or pushes.
+starter `CLAUDE.md` and a settings file, and fetches the fourteen third-party skills (such as
+`/grill-me`, `/tdd` and `/code-review`) into `.agents/skills/` and `.claude/skills/`. It keeps any
+file you already have that differs, and it never commits or pushes.
+
+The skills are the one thing it downloads, and they need Node.js. Without Node.js the rest is still
+installed and the last lines say how to fetch the skills later. `--no-fetch` skips the download.
 `bash spa-dev-kit/install.sh --help` lists the parts you can install one at a time.
 
 Then, in your repository (the installer prints these steps too):
@@ -97,17 +102,11 @@ Then, in your repository (the installer prints these steps too):
 
    Use your own branch names. Leave `promotion_chain` out if you release from the branch you land on.
    No hosted CI yet? Add `"land_main_ci": false`.
-3. **Install the third-party skills.** The installer copies only their list (`skills-lock.json`),
-   not the skills. Fetch them, from your repository's root (this needs Node.js):
+3. **Review and commit** what the installer wrote: `git status`, then commit.
+4. **Land a first change** from a worktree branch: `bash scripts/landing/land.sh`.
 
-   ```
-   npx skills install
-   ```
-
-   That adds fourteen skills, such as `/grill-me`, `/tdd` and `/code-review`, under `.agents/skills/`
-   and `.claude/skills/`. Skip this step if you do not want them.
-4. **Review and commit** what the installer and the step above wrote: `git status`, then commit.
-5. **Land a first change** from a worktree branch: `bash scripts/landing/land.sh`.
+If the installer's last lines say the skills were **not fetched**, install Node.js and run
+`npx skills install` in your repository's root.
 
 [The explainer](docs/explainer.md) walks through what each of these does, and
 [`landing/README.md`](landing/README.md) has the landing and promotion rules.
@@ -200,14 +199,15 @@ To watch the train from inside Claude Code, add the panel:
 [`skills-lock.json`](skills-lock.json) pins fourteen skills from `mattpocock/skills` and
 `vercel-labs/skills`: code review, test-driven development, bug diagnosis, grilling a plan, writing a
 spec and tickets, and the three skills those hand off to (`grilling`, `domain-modeling`,
-`codebase-design`). The kit does not copy them. In a repository that has the lock file:
+`codebase-design`). The kit does not carry copies of them: the installer fetches them into your
+repository, at the commits the list pins. To fetch them by hand, in a repository that has the list:
 
 ```
 npx skills install
 ```
 
-Restoring from this lock file alone was run in an empty repository and produced all fourteen, and
-every skill that one of them hands off to is among them.
+Every skill that one of the fourteen hands off to is among them, and a restore from this list alone
+is run on Linux and Windows on every push.
 
 ## Windows
 

@@ -55,6 +55,16 @@ jobs:
             bash "${CLAUDE_PLUGIN_ROOT}/hooks/run-python.sh" closed "${CLAUDE_PLUGIN_ROOT}/hooks/git-shared-checkout-guard.py")"
           echo "$out"
           grep -q '"permissionDecision": "deny"' <<<"$out"
+      - name: The installer, including the skills it fetches
+        if: ${{ !cancelled() }}
+        run: |
+          d="$(mktemp -d)" && git init -q "$d/repo"
+          bash install.sh "$d/repo" | tee install.txt
+          grep -q 'Third-party skills: fetched: 14 skills' install.txt
+          test -f "$d/repo/.claude/skills/grilling/SKILL.md"       # what /grill-me hands off to
+          test -f "$d/repo/scripts/landing/land.sh"
+          cmp skills-lock.json "$d/repo/skills-lock.json"          # the fetch did not rewrite the list
+          bash install.sh "$d/repo" --no-fetch | grep -q 'not fetched (--no-fetch)'
       - name: adhd-mode start-up hook
         if: ${{ !cancelled() }}
         run: bash personal/adhd-mode/hooks/run-python.sh open personal/adhd-mode/hooks/session_start.py | head -2 | grep -q 'ADHD mode is ON'
