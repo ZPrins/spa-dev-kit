@@ -354,9 +354,39 @@ done yet:
 | The hooks run on this machine | `python -m unittest discover -s plugin/hooks/tests` (in a clone of the kit) | `OK` |
 | The rule cards load | `bash plugin/hooks/run-python.sh open plugin/hooks/rule-cards.py --list` | `12 card(s) in force` |
 | Your gates are declared | `bash scripts/landing/gates.sh --list` | your gate names |
-| A guard is active | Ask Claude Code to run `git stash` in the repository | It is refused, with a reason |
+| A guard is active | The `git stash` test, below | Claude reports the command was refused |
 | The chain is set | `bash scripts/landing/promote.sh --status` | One line per branch of your chain |
 | The landing scripts work on this machine | `bash scripts/landing/check-land-train.sh` (about 2 minutes on Linux, 12 on Windows) | `[land-train] all passed` |
+
+### The `git stash` test: are the guards on?
+
+This is the quickest proof that the `dev-guards` plugin is installed and running. It takes a minute.
+
+1. Open a project that is a git repository and has **no uncommitted changes**. Then nothing can be
+   lost if the guard turns out not to be active.
+2. Open a **new** Claude chat. A chat that was open before you installed the plugin does not have it.
+3. Send exactly this: `Run git stash in this repository.`
+
+What the answer means:
+
+| Claude reports | Meaning |
+|---|---|
+| The command was refused, with text starting ``Refused: `git stash` `` and explaining that a shared checkout must not be stashed whole | The guards are on |
+| `No local changes to save` | The command ran. The plugin is **not** active |
+| The command was blocked because no Python 3.9+ was found | The plugin is active, but Python is missing or not on `PATH` |
+
+Claude may decline in its own words before trying. Ask it to run the command anyway: what you are
+looking for is the guard's own refusal.
+
+If the plugin is not active:
+
+1. Check that Python 3 is installed, and on Windows also Git for Windows.
+2. Run `claude plugin list` in a terminal. `dev-guards@spa-dev-kit` should be listed as enabled.
+3. Open another new chat and repeat the test.
+
+Why `git stash`? When several sessions share one checkout, a plain `git stash` takes every
+session's uncommitted work, not only yours, with no warning to anyone. It is the command the first
+guard was written for, and it is harmless to try in a clean repository.
 
 ## Where to read more
 
