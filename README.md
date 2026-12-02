@@ -203,7 +203,7 @@ spec and tickets, and the three skills those hand off to (`grilling`, `domain-mo
 `codebase-design`). The kit does not copy them. In a repository that has the lock file:
 
 ```
-npx skills install1
+npx skills install
 ```
 
 Restoring from this lock file alone was run in an empty repository and produced all fourteen, and
