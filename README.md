@@ -188,10 +188,17 @@ To watch the train from inside Claude Code, add the panel:
 
 ## Third-party skills
 
-[`skills-lock.json`](skills-lock.json) pins eleven skills from `mattpocock/skills` and
-`vercel-labs/skills` (code review, test-driven development, bug diagnosis, grilling a plan, writing a
-spec and tickets). The kit does not copy them; restore them into a repository that has the lock file
-with `npx skills install`.
+[`skills-lock.json`](skills-lock.json) pins fourteen skills from `mattpocock/skills` and
+`vercel-labs/skills`: code review, test-driven development, bug diagnosis, grilling a plan, writing a
+spec and tickets, and the three skills those hand off to (`grilling`, `domain-modeling`,
+`codebase-design`). The kit does not copy them. In a repository that has the lock file:
+
+```
+npx skills install1
+```
+
+Restoring from this lock file alone was run in an empty repository and produced all fourteen, and
+every skill that one of them hands off to is among them.
 
 ## Windows
 
