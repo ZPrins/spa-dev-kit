@@ -1,7 +1,17 @@
 # spa-dev-kit explained
 
-This page explains what the kit is, how a change lands with it, how CI fits in, and what you have
-to set up. It assumes you know git and have used Claude Code, and nothing else about the kit.
+This page explains what the kit is, how a change lands with it, how it is promoted to the branches
+you release from, how CI fits in, how it behaves on Windows, and what you have to set up. It assumes
+you know git and have used Claude Code, and nothing else about the kit.
+
+| Section | Answers |
+|---|---|
+| [What this repo does](#what-this-repo-does) | What problems it solves, and what is in it |
+| [How a landing works](#how-a-landing-works) | How a branch reaches the branch your team integrates on |
+| [How promotion works](#how-promotion-works) | How that branch reaches test and production |
+| [How CI works](#how-ci-works) | What decides, what only detects, and how the kit tests itself |
+| [Windows](#windows) | What works there, what it needs, what is different |
+| [What you need to set up](#what-you-need-to-set-up) | The steps, and how to check them |
 
 ## What this repo does
 
@@ -14,6 +24,7 @@ appear once several agents work in one repository:
 | An agent runs a command that destroys work or data: `git stash` in a shared checkout, `docker compose down -v`, a push onto a broken `main` | **Guard hooks** that stop the command before it runs and tell the agent why |
 | The team's rules are written down, but agents rarely open the documents | **Rule cards**: a short version of the right rule, handed to the agent at the moment it edits a matching file |
 | Many branches wait to merge, and each one runs the whole test suite alone | **The landing train**: every waiting branch is tested together, once, and lands together |
+| Something reaches production that was never on the test branch | **Promotion**: the later branches only move forward to what the branch before already has |
 
 It also carries thirteen **engineering contracts** (the written rules the cards point to), an
 installer, and a few optional add-ons.
@@ -23,7 +34,7 @@ installer, and a few optional add-ons.
 | Part | Folder | What it is |
 |---|---|---|
 | Guard hooks and rule cards | [`plugin/`](../plugin/) | A Claude Code plugin, `dev-guards` |
-| Landing train | [`landing/`](../landing/README.md) | Scripts you copy into your repository |
+| Landing train and promotion | [`landing/`](../landing/README.md) | Scripts you copy into your repository |
 | Landing train panel | [`landing-panel/`](../landing-panel/README.md) | A Claude Code plugin that shows the train live |
 | Engineering contracts | [`contracts/`](../contracts/README.md) | Thirteen documents, numbered 01 to 13 |
 | Optional add-ons | [`personal/`](../personal/README.md) | Three small plugins a person may want |
@@ -33,10 +44,13 @@ Each part works without the others. You can install only the guard hooks, for ex
 
 ## How a landing works
 
-"Landing" means getting a branch onto the branch your team integrates on. This page calls it `main`;
-it is a setting, so a team that lands on `dev` sets `"main_branch": "dev"` and reads `dev` below. With the kit, a change reaches `main` by passing the
-project's tests on the development machine, in a queue shared by everyone landing there. It
-replaces "open a pull request and wait for the hosted checks".
+"Landing" means getting a branch onto the branch your team integrates on. This page calls that
+branch `main`. It is a setting: a team that lands on `dev` sets `"main_branch": "dev"` and reads
+`dev` wherever this page says `main`.
+
+With the kit, a change reaches `main` by passing the project's tests on the development machine, in
+a queue shared by everyone landing there. It replaces "open a pull request and wait for the hosted
+checks".
 
 ### From your side
 
@@ -105,24 +119,6 @@ without reading a log:
 [land]   next: fix the failing tests above on the branch (the log has the full output), commit, and land again
 ```
 
-### After landing: promotion
-
-A team that releases from other branches than the one it lands on sets a chain, with its own branch
-names, for example `["dev", "test", "prod"]`. Changes land on the first. The others only move through
-`promote.sh`, forward, to a commit the branch before already has:
-
-```mermaid
-flowchart LR
-    W[worktree branches] -- land.sh: the gates --> D[dev]
-    D -- "promote.sh test: CI green on that commit" --> T[test]
-    T -- "promote.sh prod: a person's sign-off" --> P[prod]
-```
-
-Nothing is ever committed on `test` or `prod` directly, so `prod` holds exactly what was tested on
-`test`. Each promotion is recorded in the repository as a tag with the approval in its message.
-[The landing README](../landing/README.md#promoting-from-the-landing-branch-to-the-branches-you-release-from)
-has the commands and the rules.
-
 ### What a gate is
 
 A gate is one line of `scripts/landing/gates.conf`: a name, whether it is quick, and the command to
@@ -136,6 +132,74 @@ frontend | full  | frontend/       | npm --prefix frontend ci && npm --prefix fr
 
 `bash scripts/landing/gates.sh` runs them all. The train runs the same script, so "it passed on my
 machine" and "the train passed it" mean the same commands.
+
+## How promotion works
+
+Landing puts a change on one branch. Many teams release from others: a test branch, then a
+production branch. Promotion is how a change gets from one to the next.
+
+You name the chain once, in `.claude/dev-kit.json`, **with your own branch names**. Nothing in the
+kit assumes `dev`, `test` or `prod`:
+
+```json
+{
+  "main_branch": "dev",
+  "promotion_chain": ["dev", "test", "prod"]
+}
+```
+
+The first branch is where changes land. Every later branch moves only through `promote.sh`:
+
+```mermaid
+flowchart LR
+    W[worktree branches] -- "land.sh: the gates" --> D[dev]
+    D -- "promote.sh test: CI green on that commit" --> T[test]
+    T -- "promote.sh prod: a person's sign-off" --> P[prod]
+```
+
+### The commands
+
+| Command | What it does |
+|---|---|
+| `bash scripts/landing/promote.sh test` | Moves `test` to the tip of `dev` |
+| `bash scripts/landing/promote.sh prod --sign-off "UAT passed, approved by Sam, 3 March"` | Moves `prod` to the tip of `test` |
+| `bash scripts/landing/promote.sh test --commit <sha>` | Moves `test` to that commit of `dev` instead of its tip |
+| `bash scripts/landing/promote.sh --status` | Shows where each branch is, and how far behind the one before |
+| add `--dry-run` | Checks everything and moves nothing |
+
+### What each step requires
+
+Each later branch has a gate, the condition for moving it:
+
+| Gate | Condition | Used by default for |
+|---|---|---|
+| `ci` | The hosted CI run for that exact commit, on the branch before, finished green | The second branch (`test` above) |
+| `sign-off` | A person approved it, in `--sign-off "<what was approved, by whom, when>"` | Every branch after the second (`prod` above) |
+| `ci+sign-off` | Both | |
+| `none` | Only the rules below | |
+
+To change one, add for example `"promotion_gates": { "prod": "ci+sign-off" }`.
+
+### The rules that always hold
+
+- **Forward only.** A branch moves to a commit that already contains everything it has. Never
+  backwards, never sideways, never forced.
+- **Only what the branch before has.** Nothing is committed on `test` or `prod` directly, so `prod`
+  holds exactly what was tested on `test`.
+- **A branch changed by hand is refused, never overwritten.** If someone pushed straight to `prod`,
+  `promote.sh` says so and stops. Land that change on the first branch and promote it.
+- **Every promotion is recorded** in the repository as a tag, `promoted/<branch>/<time>-<commit>`,
+  whose message holds the gate, the CI run and the sign-off. `git tag -l 'promoted/prod/*'` is your
+  release history.
+- **An agent does not approve its own work.** The sign-off is the approving person's words. The
+  `ci-green-guard` hook asks you before any promotion runs, and refuses a push to a later branch
+  typed by hand.
+
+### What your CI must do for this
+
+The `ci` gate looks for a CI run on the commit being promoted. So your hosted CI **must run on every
+push to the branch you land on**. If you give a later branch a `ci` gate too, CI must also run on
+the branch before it.
 
 ## How CI works
 
@@ -166,12 +230,65 @@ The kit's own workflow, [`.github/workflows/ci.yml`](../.github/workflows/ci.yml
 
 | Job | Machines | What it proves |
 |---|---|---|
-| `plugins` | Linux, Windows | The guard hooks and rule cards: about 190 unit tests, each hook's self-test, the launcher that finds a working Python, and one guard started exactly as Claude Code starts it |
-| `landing train` | Linux, Windows | The lock that replaces Linux-only tools, the helper scripts, and the train's own test: about 165 checks on throwaway repositories with stand-in gates, including a landing killed half-way |
-| `panel data reader` | Linux, Windows | That the panel reads the queue correctly, including during one real landing |
+| `plugins` | Linux, Windows | The guard hooks and rule cards: about 200 unit tests, each hook's self-test, the launcher that finds a working Python, and one guard started exactly as Claude Code starts it |
+| `landing train` | Linux, Windows | The lock the train depends on (17 checks, including a lock holder that is killed); the train's own test, about 175 checks on throwaway repositories with stand-in gates, including a landing killed half-way and a repository that lands on `dev`; the promotion test, 55 checks on a chain named `develop`, `staging`, `live`; and the gate runner |
+| `panel data reader` | Linux, Windows | That the panel reads the queue correctly, including while one real landing runs |
 
 The Windows jobs exist because the kit is developed on Linux. Without them, nothing here would
-ever have run on Windows before reaching a Windows user.
+ever have run on Windows before reaching a Windows user. They found real faults: Windows line
+endings breaking the scripts, and two Linux-only tools the train depended on.
+
+A change to documentation alone (every changed file ends in `.md` or `.txt`, or is under `docs/`)
+runs only the quick gates, in the kit and in your project.
+
+## Windows
+
+Everything in the kit runs on Windows as well as Linux.
+
+| Part | On Windows |
+|---|---|
+| Guard hooks, rule cards, optional add-ons | Works; tested on every push |
+| Landing train, promotion | Works in Git Bash; tested on every push with the same tests as Linux |
+| Landing train panel | Its data reader is tested on every push, including against a real landing |
+| Contracts, installer | Works; run the installer in Git Bash |
+
+### What the machine needs
+
+1. **Git for Windows.** It brings Git Bash, which Claude Code uses to run hooks and which runs the
+   landing scripts.
+2. **Python 3.9 or newer on `PATH`**, as `python3`, `python` or `py`. The kit tries each and uses
+   the first that really runs, because `python3` on Windows is often a shortcut that only prints
+   "Python was not found".
+
+Run the landing commands from Git Bash, or let Claude Code run them: `bash scripts/landing/land.sh`.
+
+### What is different there
+
+- **The guards also read PowerShell.** On Windows, Claude Code can run commands through a
+  `PowerShell` tool as well as `Bash`. The guards read both. They read the plain forms
+  (`git stash`, `docker compose down -v`, `git push origin main`); PowerShell's own ways to run a
+  command (`Invoke-Expression`, `Start-Process`) are not read.
+- **A guard with no Python blocks the command and says why.** It does not go quiet. Rule cards and
+  add-ons stay out of the way instead.
+- **Line endings are forced to Unix style** for the kit's scripts, in the kit and in the folder the
+  installer writes. A script checked out with Windows line endings does not run in bash, and Git on
+  Windows converts them by default.
+- **The queue lives in your Temp folder.** Linux uses `/tmp`; Git Bash maps that to the user's Temp
+  folder. So a queue is shared by the sessions of one Windows user on one machine.
+- **The panel shows memory and cores**, not load: Windows has no load average.
+- **It is slower.** The train's own test takes about seven times as long on Windows, because
+  starting a program costs more there. A real landing spends its time in your gates, so you will
+  notice little.
+
+### What has not been tried on Windows
+
+Automated tests cover the code. Two things need a person on a Windows machine, and neither has been
+done yet:
+
+- a live Claude Code session with the plugins installed, including how the panel looks;
+- landing a real project's branch, with real build and test tools as the gates.
+
+## What you need to set up
 
 ## What you need to set up
 
@@ -183,15 +300,6 @@ ever have run on Windows before reaching a Windows user.
 | Python 3.9 or newer | yes | yes, on `PATH` as `python3`, `python` or `py` |
 | `gh` (the GitHub CLI), signed in | for the CI guard, the provenance guard and the train's check of `main` | the same |
 | Your project's own tools | whatever your gates run: the .NET SDK, Node, Docker | the same |
-
-### Platform status
-
-| Part | Linux | Windows |
-|---|---|---|
-| Guard hooks, rule cards, optional add-ons | Works; tested on every push | Works; tested on every push |
-| Contracts, installer | Works | Works (run the installer in Git Bash) |
-| Landing train and promotion | Works; tested on every push, and proven by landing real branches on a real .NET, React and Postgres project | Works in Git Bash; tested on every push with the same tests as Linux. Not yet used on a real project there |
-| Landing train panel | Works; its data reader is tested on every push | Its data reader is tested on every push, against a real landing. The pane itself has not been seen on Windows |
 
 ### Steps
 
@@ -215,6 +323,7 @@ ever have run on Windows before reaching a Windows user.
    | Key | Change it when |
    |---|---|
    | `main_branch` | You land on a branch other than `main`, for example `dev` |
+   | `promotion_chain` | You release from other branches: list them in order, starting with `main_branch` |
    | `land_main_ci` | You have no hosted CI yet: set it to `false` |
    | `ci_workflow` | Your CI workflow file is not `.github/workflows/ci.yml` |
    | `store_services` | Your database container has an unusual name |
@@ -236,6 +345,10 @@ ever have run on Windows before reaching a Windows user.
 6. **Commit what the installer wrote**, and land your first change with
    `bash scripts/landing/land.sh` from a worktree branch.
 
+7. **If you promote:** make sure your hosted CI runs on pushes to the branch you land on, then run
+   `bash scripts/landing/promote.sh --status` to see the chain, and promote for the first time. The
+   first promotion to a branch that does not exist yet creates it.
+
 ### How to check that it works
 
 | Check | Command | Expect |
@@ -244,13 +357,16 @@ ever have run on Windows before reaching a Windows user.
 | The rule cards load | `bash plugin/hooks/run-python.sh open plugin/hooks/rule-cards.py --list` | `12 card(s) in force` |
 | Your gates are declared | `bash scripts/landing/gates.sh --list` | your gate names |
 | A guard is active | Ask Claude Code to run `git stash` in the repository | It is refused, with a reason |
+| The chain is set | `bash scripts/landing/promote.sh --status` | One line per branch of your chain |
+| The landing scripts work on this machine | `bash scripts/landing/check-land-train.sh` (about 2 minutes on Linux, 12 on Windows) | `[land-train] all passed` |
 
 ## Where to read more
 
 | Question | Read |
 |---|---|
 | Every setting, and what each guard refuses | [`README.md`](../README.md) |
-| Change classes, the red-train rules, the landing policy | [`landing/README.md`](../landing/README.md) |
+| Change classes, the red-train rules, the landing policy, promotion | [`landing/README.md`](../landing/README.md) |
+| What the panel shows and its limits | [`landing-panel/README.md`](../landing-panel/README.md) |
 | Why each step of the train exists | The header of [`landing/land.sh`](../landing/land.sh) |
 | Why each guard exists and what it does not cover | The header of each file in [`plugin/hooks/`](../plugin/hooks/) |
 | The rules themselves | [`contracts/README.md`](../contracts/README.md) |
