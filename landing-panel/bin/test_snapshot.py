@@ -123,12 +123,16 @@ class SnapshotTests(unittest.TestCase):
         if net is not None:
             for key in ("downMbps", "upMbps"):
                 self.assertTrue(net[key] is None or (isinstance(net[key], (int, float)) and 0 <= net[key] < 100000), net)
-        # The same figures on every system, and nothing only one of them has.
-        self.assertEqual({"cpu", "cores", "memTotalMb", "memAvailMb", "disk", "net"}, set(s["host"]))
+        # Linux reports all of it. Windows reports all Windows has: the same figures, and no load average.
+        self.assertEqual({"cpu", "load", "cores", "memTotalMb", "memAvailMb", "disk", "net"}, set(s["host"]))
+        if os.name == "nt":
+            self.assertIsNone(s["host"]["load"])
+        else:
+            self.assertEqual(3, len(s["host"]["load"]))
         self.assertEqual({"totalGb", "freeGb", "readMbps", "writeMbps"}, set(disk))
         self.assertIsNotNone(net, "this machine reports no network counters")
         self.assertEqual({"downMbps", "upMbps"}, set(net))
-        self.assertIsNotNone(disk["writeMbps"], "this machine reports no disk counters for the repository's disk")
+        self.assertIsNotNone(disk["writeMbps"], "this machine reports no disk counters")
 
     @unittest.skipUnless(shutil.which("cksum"), "needs the cksum program land.sh uses")
     def test_the_queue_it_reads_by_default_is_the_one_land_sh_writes(self):

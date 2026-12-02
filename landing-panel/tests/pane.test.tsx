@@ -9,7 +9,7 @@ const NOW = 1_800_000_000
 const IDLE: Snapshot = {
   now: NOW, installed: true, repo: 'shop', queue: '/tmp/land-queue-1', halving: 0, limit: 6,
   entries: [], train: null, prequeue: [], needsFixing: [], landings: [], mainCi: null,
-  host: { cpu: 0.25, cores: 8, memTotalMb: 16384, memAvailMb: 8192,
+  host: { cpu: 0.25, load: [1.5, 1, 1], cores: 8, memTotalMb: 16384, memAvailMb: 8192,
     disk: { totalGb: 931.5, freeGb: 412.2, readMbps: 0.4, writeMbps: 22.26 }, net: { downMbps: 1.65, upMbps: 0.03 } },
 }
 
@@ -122,35 +122,47 @@ test('a repository with no landing train says so and never opens the pane', asyn
   await ui.unmount()
 })
 
-// The host section is the same four lines on Linux and on Windows. What differs between the two systems is
-// only where the reader gets each figure, so these tests give the pane one snapshot and a path of each kind.
+// The host section is four lines on every system. Linux reports all of it; Windows reports all Windows has,
+// which is everything but the load average.
 const hostLines = async (ui: { find: (q: { type: 'Text'; text: RegExp }) => Promise<{ text?: string } | undefined> }) =>
   Promise.all([/CPU/, /RAM/, /DISK/, /NET/].map(async label => (await ui.find({ type: 'Text', text: label }))?.text ?? 'MISSING'))
 
-test('the host is the same four lines, in a Windows session and in a Linux one', async ($, on) => {
+test('on Linux the host is four lines, with the load average beside processor use', async ($, on) => {
   const { clock } = engine(on, IDLE)
+  await $.session.start({ cwd: '/work/shop', surface: 'terminal', isInteractive: true })
+  await clock.settle()
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const lines = await hostLines(ui)
+  expect(lines[0]).toContain('25% of 8 cores')
+  expect(lines[0]).toContain('load 1.5')
+  expect(lines[1]).toContain('8 of 16 GB')
+  expect(lines[2]).toContain('519 of 932 GB')
+  expect(lines[2]).toContain('read 0.4  write 22 MB/s')
+  expect(lines[3]).toContain('↓ 1.6  ↑ 0.0 MB/s')
+  await ui.unmount()
+})
+
+test('on Windows the host is the same four lines, without the load average Windows does not keep', async ($, on) => {
+  const linux = IDLE.host!
+  const { clock } = engine(on, { ...IDLE, host: { ...linux, load: null } })
   await $.session.start({ cwd: 'C:\\work\\shop', surface: 'vscode', isInteractive: true })
   await clock.settle()
-  const seen: string[][] = []
-  for (const surface of ['vscode', 'terminal', 'desktop'] as const) {
-    const ui = await $.ui.mount({ ...PANE, surface })
-    seen.push(await hostLines(ui))
-    await ui.unmount()
-  }
-  expect(seen[0]![0]).toContain('25% of 8 cores')
-  expect(seen[0]![0]).not.toContain('load')
-  expect(seen[0]![1]).toContain('8 of 16 GB')
-  expect(seen[0]![2]).toContain('519 of 932 GB')
-  expect(seen[0]![2]).toContain('read 0.4  write 22 MB/s')
-  expect(seen[0]![3]).toContain('↓ 1.6  ↑ 0.0 MB/s')
-  expect(seen[1]).toEqual(seen[0])
-  expect(seen[2]).toEqual(seen[0])
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  const lines = await hostLines(ui)
+  expect(lines[0]).toContain('25% of 8 cores')
+  expect(lines[0]).not.toContain('load')
+  // Every other line is exactly what Linux shows for the same figures.
+  expect(lines[1]).toContain('8 of 16 GB')
+  expect(lines[2]).toContain('519 of 932 GB')
+  expect(lines[2]).toContain('read 0.4  write 22 MB/s')
+  expect(lines[3]).toContain('↓ 1.6  ↑ 0.0 MB/s')
+  await ui.unmount()
 })
 
 test('a figure the machine does not report shows as not available, and no line goes missing', async ($, on) => {
   const { clock } = engine(on, {
     ...IDLE,
-    host: { cpu: null, cores: 4, memTotalMb: 8192, memAvailMb: 4096,
+    host: { cpu: null, load: null, cores: 4, memTotalMb: 8192, memAvailMb: 4096,
       disk: { totalGb: 500, freeGb: 100, readMbps: null, writeMbps: null }, net: null },
   })
   await $.session.start({ cwd: '/work/shop', surface: 'terminal', isInteractive: true })

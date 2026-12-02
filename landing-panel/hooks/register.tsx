@@ -206,13 +206,14 @@ export const register: Register = on => {
         </Text>
       )
     }
-    // The machine, in four lines that are the same on Linux and on Windows: always these four, always in
-    // this order, each with "not available" in place of a figure the machine does not report. Nothing
-    // here exists on one system only (so no load average: Windows has none).
+    // The machine, in four lines: always these four, always in this order, each with "not available" in
+    // place of a figure the machine does not report. Linux reports all of it. Windows reports all that
+    // Windows has, which is everything but the load average.
     const cpuShare = host && typeof host.cpu === 'number' ? host.cpu : null
+    const load1 = host?.load ? (host.load[0] ?? 0) : null
     const memKnown = !!host && host.memTotalMb > 0
     const memUsed = host && memKnown ? 1 - host.memAvailMb / host.memTotalMb : 0
-    const disk = host?.disk ?? null                      // the disk the repository is on
+    const disk = host?.disk ?? null                      // space: the repository's disk; speed: every disk
     const diskUsed = disk && disk.totalGb > 0 ? 1 - disk.freeGb / disk.totalGb : 0
     const diskSpeed = disk && disk.readMbps !== null && disk.writeMbps !== null
     const net = host?.net ?? null                        // the busiest interface
@@ -225,6 +226,7 @@ export const register: Register = on => {
           <Text dimColor>{'CPU  '}</Text>
           {cpuShare !== null ? bar(cpuShare) : emptyBar}
           <Text>{cpuShare !== null ? ` ${Math.round(cpuShare * 100)}% of ${host.cores} cores` : ` not available · ${host.cores} cores`}</Text>
+          {load1 !== null ? <Text dimColor>{`  ·  load ${load1.toFixed(1)}`}</Text> : null}
         </Text>
         <Text wrap="truncate-end">
           <Text dimColor>{'RAM  '}</Text>

@@ -73,14 +73,16 @@ export type Landing = {
 }
 export type MainCommit = { sha: string; at: number; subject: string; outcome: 'pass' | 'fail' | 'running' | 'none'; push: number }
 export type MainCi = { state: 'pass' | 'fail' | 'running' | 'none' | 'unknown'; sha: string | null; commits: MainCommit[] }
-/** The machine: the same figures on Linux and on Windows. A figure the machine does not report is null. */
+/** The machine. Linux reports all of it; Windows all but `load`. A figure a machine does not report is null. */
 export type Host = {
   /** The share of the processors that is busy, 0 to 1. */
   cpu?: number | null
+  /** The load average over 1, 5 and 15 minutes. Null on Windows, which keeps none. */
+  load?: number[] | null
   cores: number
   memTotalMb: number
   memAvailMb: number
-  /** The disk the repository is on: how full, and megabytes a second since the last look. */
+  /** How full the disk the repository is on is, and megabytes a second over every disk since the last look. */
   disk?: { totalGb: number; freeGb: number; readMbps: number | null; writeMbps: number | null } | null
   /** Megabytes a second on the busiest interface since the last look. */
   net?: { downMbps: number | null; upMbps: number | null } | null

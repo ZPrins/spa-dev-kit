@@ -404,11 +404,11 @@ def cpu_times():
 
 
 def disk_counters(drive_of):
-    """(bytes read, bytes written) since the machine started, by the disk the repository is on; None when
-    the machine does not say. The same disk on both systems: the one a landing fills.
+    """(bytes read, bytes written) since the machine started, over every disk of the machine; None when it
+    does not say.
 
-    Linux: the whole disk that holds the repository's filesystem, from /proc/diskstats.
-    Windows: the repository's drive, asked for its own counters.
+    Linux: every whole disk in /proc/diskstats (not its partitions, not loop or RAM devices).
+    Windows: every physical drive that answers; failing that, the drive the repository is on.
     """
     if os.name == "nt":
         import ctypes
@@ -421,9 +421,6 @@ def disk_counters(drive_of):
                         ("SplitCount", wintypes.DWORD), ("QueryTime", ctypes.c_longlong),
                         ("StorageDeviceNumber", wintypes.DWORD), ("StorageManagerName", ctypes.c_wchar * 8)]
 
-        drive = os.path.splitdrive(os.path.abspath(drive_of))[0]
-        if len(drive) != 2 or drive[1] != ":":
-            return None
         try:
             kernel = ctypes.windll.kernel32
             kernel.CreateFileW.restype = wintypes.HANDLE
@@ -432,41 +429,43 @@ def disk_counters(drive_of):
             kernel.DeviceIoControl.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD,
                                                ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD), ctypes.c_void_p]
             kernel.CloseHandle.argtypes = [wintypes.HANDLE]
-            # No access asked for: enough to read the counters, and it needs no administrator.
-            handle = kernel.CreateFileW("\\\\.\\" + drive, 0, 3, None, 3, 0, None)
-            if handle is None or handle == wintypes.HANDLE(-1).value:
-                return None
-            try:
-                perf, got = DiskPerformance(), wintypes.DWORD(0)
-                if not kernel.DeviceIoControl(handle, 0x00070020, None, 0, ctypes.byref(perf), ctypes.sizeof(perf), ctypes.byref(got), None):
-                    return None
-                return perf.BytesRead, perf.BytesWritten
-            finally:
-                kernel.CloseHandle(handle)
-        except (AttributeError, OSError, ValueError):
+        except (AttributeError, OSError):
             return None
-    # The whole disk behind the repository's filesystem: /sys/dev/block/<major>:<minor> is that device, and
-    # a partition sits in a folder named for its disk.
-    disk = None
-    try:
-        device = os.stat(drive_of).st_dev
-        link = os.path.realpath(f"/sys/dev/block/{os.major(device)}:{os.minor(device)}")
-        for name in (os.path.basename(link), os.path.basename(os.path.dirname(link))):
-            if os.path.isdir(f"/sys/block/{name}"):
-                disk = name
-                break
-    except OSError:
-        pass
-    if disk is None:
-        return None                 # a filesystem with no disk of its own (an overlay, a network share)
+
+        def counters_of(device):
+            """One device's (read, written), or None. No access is asked for, so no administrator is needed."""
+            try:
+                handle = kernel.CreateFileW(device, 0, 3, None, 3, 0, None)
+                if handle is None or handle == wintypes.HANDLE(-1).value:
+                    return None
+                try:
+                    perf, got = DiskPerformance(), wintypes.DWORD(0)
+                    if not kernel.DeviceIoControl(handle, 0x00070020, None, 0, ctypes.byref(perf), ctypes.sizeof(perf), ctypes.byref(got), None):
+                        return None
+                    return perf.BytesRead, perf.BytesWritten
+                finally:
+                    kernel.CloseHandle(handle)
+            except (OSError, ValueError):
+                return None
+
+        found = [c for c in (counters_of("\\\\.\\PhysicalDrive%d" % n) for n in range(32)) if c]
+        if found:
+            return sum(c[0] for c in found), sum(c[1] for c in found)
+        drive = os.path.splitdrive(os.path.abspath(drive_of))[0]
+        return counters_of("\\\\.\\" + drive) if len(drive) == 2 and drive[1] == ":" else None
+    read_total = write_total = 0
+    found = False
     for line in (read("/proc/diskstats") or "").splitlines():
         fields = line.split()
-        if len(fields) >= 10 and fields[2] == disk:
-            try:
-                return int(fields[5]) * 512, int(fields[9]) * 512
-            except ValueError:
-                return None
-    return None
+        if len(fields) < 10 or fields[2].startswith(("loop", "ram", "zram")) or not os.path.isdir(f"/sys/block/{fields[2]}"):
+            continue                # /sys/block lists whole disks only: a partition is not there
+        try:
+            read_total += int(fields[5]) * 512
+            write_total += int(fields[9]) * 512
+            found = True
+        except ValueError:
+            pass
+    return (read_total, write_total) if found else None
 
 
 def net_counters():
@@ -568,10 +567,10 @@ def rates(cache_dir, drive_of):
 
 
 def host(cache_dir, drive_of):
-    """Processor, memory, disk and network of the machine: the same five figures on Linux and on Windows.
-    The disk is the one the repository is on. (No load average: Windows has none, and the pane shows the
-    same thing on both.)"""
-    total, avail = 0, 0
+    """Processor, memory, disk and network of the machine. Linux reports everything here. Windows reports
+    everything Windows has: `load` is None there, because Windows keeps no load average.
+    Disk space is the disk the repository is on; disk speed is every disk of the machine."""
+    load, total, avail = None, 0, 0
     if os.name == "nt":
         import ctypes
 
@@ -590,6 +589,10 @@ def host(cache_dir, drive_of):
         except (AttributeError, OSError):
             pass
     else:
+        try:
+            load = list(os.getloadavg())
+        except (AttributeError, OSError):
+            load = None
         for line in (read("/proc/meminfo") or "").splitlines():
             key, _, value = line.partition(":")
             if key == "MemTotal" and value.split():
@@ -604,7 +607,7 @@ def host(cache_dir, drive_of):
     except OSError:
         disk = None
     net = None if moved["netDown"] is None and moved["netUp"] is None else {"downMbps": moved["netDown"], "upMbps": moved["netUp"]}
-    return {"cpu": moved["cpu"], "cores": os.cpu_count() or 1, "memTotalMb": total, "memAvailMb": avail,
+    return {"cpu": moved["cpu"], "load": load, "cores": os.cpu_count() or 1, "memTotalMb": total, "memAvailMb": avail,
             "disk": disk, "net": net}
 
 
