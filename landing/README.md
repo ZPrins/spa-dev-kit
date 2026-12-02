@@ -172,7 +172,54 @@ its time in your gates, not in these scripts.
 on a free port, and removes it afterwards. The command reads `TEST_POSTGRES_CONNECTION`. Tests that
 need a database never see a development or live one.
 
+## Watch the train: the panel
+
+The train needs no panel; everything above works without one. The panel is a separate Claude Code
+plugin that shows, beside the chat, what these scripts write down:
+
+```
+/plugin marketplace add ZPrins/spa-dev-kit
+/plugin install land-train-panel@spa-dev-kit
+```
+
+It opens by itself when a session starts in a repository that has `scripts/landing/land.sh`;
+`/landing-train` opens it by hand. It only reads; it never changes the queue or a landing.
+
+| The panel shows | Which these scripts provide |
+|---|---|
+| Who is checking before the queue, who is queued, who rides the running train | The queue entries and the locks `land-lock.py` holds |
+| Each gate of the running train, and its time so far against its usual time | The `[gates]` lines `gates.sh` prints |
+| A red train being split, and which branch is tried alone | What `land-record.py` writes down |
+| Each refused branch, its failed gates and the next step | The block `land-summary.py` writes |
+| The last landings | The history `land-record.py` keeps |
+| Whether hosted CI on the landing branch is green | `gh`, for the `ci_workflow` setting |
+
+It also shows the machine, because a slow gate is either the gate or a busy machine:
+
+- **Four lines: CPU, RAM, DISK, NET.** When Docker is running, each has a key under it that splits
+  the figure by group of containers:
+
+  ```
+  CPU  ████████░░░░  37% of 12 cores  ·  load 4.4
+       ■SHOP 3.0  ■GATE 2.0  ■OTH 0.3  ■HOST 2.8  cores
+  ```
+
+  `GATE` is the throwaway database `with-postgres.sh` starts for a gate (containers named
+  `gates-pg-...`). `HOST` is what no container accounts for, which includes the gates' own build and
+  test processes. The other groups are Docker Compose projects, or your own: set `panel_groups` in
+  `.claude/dev-kit.json`, for example `{ "APP": ["shop-api", "shop-web"], "DB": ["postgres"] }`.
+- **A keep-warm section**, when the optional `keep-warm` plugin is installed: how many sessions are
+  open, how many pings went out in the last hour, and when the next is due.
+
+Two limits follow from how the train works: the panel shows the train of the machine it runs on,
+because the queue lives in that machine's temp folder, and a train that ended green leaves no gate
+rows, because `land.sh` deletes a green train's log.
+
+It works on Linux and on Windows. [`../landing-panel/README.md`](../landing-panel/README.md) has
+everything it shows, its limits and where it stands on Windows.
+
 ## Files
+
 
 | File | What it does |
 |---|---|
