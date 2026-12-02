@@ -19,10 +19,14 @@ fi
 # 2. Paths. Git Bash writes C:\Users\me\AppData\Local\Temp as /tmp, which a Windows program such as Python
 #    cannot open when it reads that path out of a file. `native` gives the spelling both understand
 #    (C:/Users/...); on Linux it is the path unchanged.
+#    `posix` is the other way round, for the one place a Windows spelling cannot go: an entry of PATH,
+#    where bash reads the colon of C:/ as the end of the entry.
 if command -v cygpath >/dev/null 2>&1; then
   native() { cygpath -m "$1"; }
+  posix() { cygpath -u "$1"; }
 else
   native() { printf '%s\n' "$1"; }
+  posix() { printf '%s\n' "$1"; }
 fi
 
 # 3. Text. A Windows console has a code page that cannot print every character of a test name or an error

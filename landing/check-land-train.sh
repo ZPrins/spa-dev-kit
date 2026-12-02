@@ -156,7 +156,8 @@ EOF
   export LAND_RERUN_POLL=0.05
   echo success > "$CASE/verdict"
   : > "$CASE/gate-runs"
-  export PATH="$CASE/bin:$ORIGINAL_PATH"
+  # The stand-in `gh` comes first. In its POSIX spelling: bash would read the colon of C:/ as the end of the entry.
+  export PATH="$(posix "$CASE/bin"):$ORIGINAL_PATH"
   export MAIN_VERDICT="$CASE/verdict"
   export GATE_RUNS="$CASE/gate-runs"
   export GATE_HOLD="$CASE/gate-hold"
