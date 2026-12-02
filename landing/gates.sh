@@ -66,18 +66,25 @@ while IFS= read -r line || [[ -n "$line" ]]; do
 done < "$CONF"
 [[ "${#NAMES[@]}" -gt 0 ]] || { echo "[gates] gates.conf declares no gate: nothing can be shown green" >&2; exit 2; }
 
-# Documentation only? Decided on what the change touches against origin/main; unknown is code.
-CHANGE="code"; WHY="could not be measured against origin/main"
-if base="$(git merge-base origin/main HEAD 2>/dev/null)"; then
+# The branch changes land on: what land.sh passes, else "main_branch" in .claude/dev-kit.json, else main.
+MAIN="${LAND_MAIN_BRANCH:-}"
+if [[ -z "$MAIN" && -f "$HERE/land-env.sh" && -f "$HERE/land-checks.py" ]]; then
+  MAIN="$( . "$HERE/land-env.sh" >/dev/null 2>&1 && python3 "$HERE/land-checks.py" config main_branch 2>/dev/null )"
+fi
+MAIN="${MAIN:-main}"
+
+# Documentation only? Decided on what the change touches against origin/$MAIN; unknown is code.
+CHANGE="code"; WHY="could not be measured against origin/$MAIN"
+if base="$(git merge-base "origin/$MAIN" HEAD 2>/dev/null)"; then
   changed="$(git diff --name-only "$base" HEAD 2>/dev/null; git diff --name-only HEAD 2>/dev/null)"
   first_code="$(grep -v -E '(\.md|\.txt)$|^docs/' <<<"$changed" | grep -m1 .)"
-  if [[ -z "$(grep -m1 . <<<"$changed")" ]]; then WHY="no change against origin/main"
+  if [[ -z "$(grep -m1 . <<<"$changed")" ]]; then WHY="no change against origin/$MAIN"
   elif [[ -n "$first_code" ]]; then WHY="changes $first_code"
   else CHANGE="docs"; WHY="every changed path is documentation"
   fi
 fi
 [[ "${GATES_ALL:-}" == 1 && "$CHANGE" == docs ]] && { CHANGE="code"; WHY="GATES_ALL=1"; }
-echo "[gates] change vs origin/main: $CHANGE ($WHY)"
+echo "[gates] change vs origin/$MAIN: $CHANGE ($WHY)"
 
 RUN=()
 for i in "${!NAMES[@]}"; do

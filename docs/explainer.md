@@ -33,7 +33,8 @@ Each part works without the others. You can install only the guard hooks, for ex
 
 ## How a landing works
 
-"Landing" means getting a branch onto `main`. With the kit, a change reaches `main` by passing the
+"Landing" means getting a branch onto the branch your team integrates on. This page calls it `main`;
+it is a setting, so a team that lands on `dev` sets `"main_branch": "dev"` and reads `dev` below. With the kit, a change reaches `main` by passing the
 project's tests on the development machine, in a queue shared by everyone landing there. It
 replaces "open a pull request and wait for the hosted checks".
 
@@ -195,6 +196,7 @@ ever have run on Windows before reaching a Windows user.
 
    | Key | Change it when |
    |---|---|
+   | `main_branch` | You land on a branch other than `main`, for example `dev` |
    | `land_main_ci` | You have no hosted CI yet: set it to `false` |
    | `ci_workflow` | Your CI workflow file is not `.github/workflows/ci.yml` |
    | `store_services` | Your database container has an unusual name |

@@ -1,5 +1,8 @@
 # The landing train
 
+*This page says `main` for the branch changes land on. That branch is a setting (`main_branch`): a team
+that lands on `dev` reads `dev` wherever this page says `main`.*
+
 A change reaches `main` by passing the project's gates on the development host, in a queue shared by
 everyone landing on that host. It replaces "open a pull request and wait for hosted checks" for a
 team that is still building the product. Hosted CI still runs on every push, as detection.
@@ -103,14 +106,14 @@ there, the full train test does not yet.
 
    | Key | Default | Meaning |
    |---|---|---|
-   | `ci_workflow` | `.github/workflows/ci.yml` | The hosted workflow whose runs on `main` count as CI |
+   | `main_branch` | `main` | The branch changes land on. Set `"dev"` when you land on `dev` and promote from there |
+   | `ci_workflow` | `.github/workflows/ci.yml` | The hosted workflow whose runs on that branch count as CI |
    | `land_main_ci` | `true` | `false` when there is no hosted CI to ask |
    | `land_train_cap` | `6` | The most branches one train carries |
    | `generated_files` | API types, OpenAPI documents, EF model snapshots | Files a tool regenerates; only an exact stale copy counts as undoing them |
 
 4. Commit `scripts/landing/` and land it the old way one last time.
 
-The branch must be named `main`.
 
 ### Database tests
 

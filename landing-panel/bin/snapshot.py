@@ -296,15 +296,15 @@ def read_history(queue, entries, waiting_before_queue):
     return landings[-10:], needs
 
 
-def main_ci(main, workflow, cache_dir):
+def main_ci(main, workflow, cache_dir, branch="main"):
     """The newest commits on origin/main with their CI outcome. Asked at most once a minute."""
-    path = os.path.join(cache_dir, "main-ci.json")
+    path = os.path.join(cache_dir, f"main-ci-{branch}.json".replace("/", "_"))
     cached = read_json(path)
     if cached and NOW - cached.get("at", 0) < 60:
         return cached["value"]
     stale = cached["value"] if cached else {"state": "unknown", "sha": None, "commits": []}
-    log = run(["git", "-C", main, "log", "origin/main", "-8", "--format=%H%x09%ct%x09%s"])
-    raw = run(["gh", "run", "list", "--branch", "main", "--workflow", os.path.basename(workflow), "--event", "push",
+    log = run(["git", "-C", main, "log", f"origin/{branch}", "-8", "--format=%H%x09%ct%x09%s"])
+    raw = run(["gh", "run", "list", "--branch", branch, "--workflow", os.path.basename(workflow), "--event", "push",
                "--limit", "25", "--json", "headSha,conclusion,status"], cwd=main, timeout=20)
     if log is None or raw is None:
         return stale
@@ -394,9 +394,10 @@ def snapshot(start, queue_override, with_ci):
     before = prequeue(entries, main, top)
     landings, needs = read_history(queue, entries, before)
     ci_on = with_ci and setting(top, "land_main_ci", True)
-    ci = main_ci(main, setting(top, "ci_workflow", ".github/workflows/ci.yml"), cache_dir) if ci_on else None
+    branch = setting(top, "main_branch", "main")
+    ci = main_ci(main, setting(top, "ci_workflow", ".github/workflows/ci.yml"), cache_dir, branch) if ci_on else None
     return {"now": NOW, "installed": True, "repo": os.path.basename(main), "queue": queue,
-            "halving": halving, "limit": (halving + 1) // 2 if halving > 0 else cap,
+            "branch": branch, "halving": halving, "limit": (halving + 1) // 2 if halving > 0 else cap,
             "entries": entries, "train": train, "prequeue": before, "needsFixing": needs, "landings": landings,
             "mainCi": ci, "host": host()}
 

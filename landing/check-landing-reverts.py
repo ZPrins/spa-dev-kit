@@ -757,4 +757,6 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    for _stream in (sys.stdout, sys.stderr):      # LF on every platform: bash reads this output
+        _stream.reconfigure(newline="\n")
     sys.exit(main())

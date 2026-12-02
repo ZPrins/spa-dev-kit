@@ -95,7 +95,8 @@
 #   "ci_workflow"     the hosted workflow whose runs on main are "CI" (default .github/workflows/ci.yml)
 #   "land_main_ci"    false = do not ask GitHub for main's CI state (a project with no hosted CI)
 #   "land_train_cap"  the most branches one train carries (default 6)
-# The landing train works on a branch named `main`.
+#   "main_branch"     the branch changes land on (default main). A team that lands on `dev` and promotes
+#                     dev -> test -> prod sets it to "dev"; promote.sh beside this file moves the others.
 #
 # Usage:
 #   bash scripts/landing/land.sh            # from a worktree branch
@@ -123,6 +124,10 @@ QUEUE="$(native "${LAND_QUEUE:-/tmp/land-queue-$REPO_ID}")"
 TRAIN_CAP="$(setting land_train_cap)"; [[ "$TRAIN_CAP" =~ ^[1-9][0-9]*$ ]] || TRAIN_CAP=6
 CI_WORKFLOW="$(setting ci_workflow)"; CI_WORKFLOW="${CI_WORKFLOW##*/}"; CI_WORKFLOW="${CI_WORKFLOW:-ci.yml}"
 MAIN_CI="$(setting land_main_ci)"; [[ "$MAIN_CI" == off ]] || MAIN_CI=on
+# The branch changes land on: "main_branch" in .claude/dev-kit.json (`dev`, `trunk`, ...), `main` when not
+# set. Everywhere below, and in every comment of this file, "main" means that branch.
+MAIN="$(setting main_branch)"; MAIN="${MAIN:-main}"
+export LAND_MAIN_BRANCH="$MAIN"     # gates.sh measures a change against the same branch
 CLASSES="TEXT|GATE|BUILD|REFACTOR|VISIBLE"
 
 say() { printf '\033[1m[land] %s\033[0m\n' "$*"; }
@@ -137,9 +142,9 @@ SUMMARY_JSON=""     # the same facts as JSON, for this session's own history lin
 next_step() {
   case "$1" in
     red) echo "fix the failing tests above on the branch (the log has the full output), commit, and land again" ;;
-    conflict) echo "git fetch origin main && git rebase origin/main, resolve on the branch, and land again" ;;
+    conflict) echo "git fetch origin $MAIN && git rebase origin/$MAIN, resolve on the branch, and land again" ;;
     amended) echo "the branch moved after it was queued; land again, and the new head is what will be checked" ;;
-    reverts) echo "take main's copy of each file listed (git checkout origin/main -- <path>) and amend, or, if undoing it is the change, add 'Reverts: <sha>' to a commit message; land again" ;;
+    reverts) echo "take main's copy of each file listed (git checkout origin/$MAIN -- <path>) and amend, or, if undoing it is the change, add 'Reverts: <sha>' to a commit message; land again" ;;
     migration-clash) echo "give the migration this branch adds a timestamp of its own (rename the file and its [Migration] id, nothing else), commit, and land again" ;;
     quick) echo "bash $REL/gates.sh --quick shows the same failure; fix it on the branch, commit, and land again" ;;
     checks) echo "fix the commit message(s) as the REFUSED line says (git commit --amend or a rebase), and land again" ;;
@@ -182,14 +187,14 @@ done
 
 # ---- 1. what is being landed ----------------------------------------------------------------------
 BRANCH="$(git rev-parse --abbrev-ref HEAD)"
-[[ "$BRANCH" != "main" && "$BRANCH" != "HEAD" ]] ||
+[[ "$BRANCH" != "$MAIN" && "$BRANCH" != "HEAD" ]] ||
   die "run this from a branch in a worktree, not from '$BRANCH' (the main checkout is shared and never switches branch)"
 git diff --quiet && git diff --cached --quiet ||
   die "uncommitted changes to tracked files -- commit them (stage by explicit path) or set them aside first"
 
-git fetch -q origin main || die "could not fetch origin/main"
-COMMITS="$(git rev-list --reverse origin/main..HEAD)"
-[[ -n "$COMMITS" ]] || die "nothing to land: HEAD has no commits that are not on origin/main"
+git fetch -q origin "$MAIN" || die "could not fetch origin/$MAIN"
+COMMITS="$(git rev-list --reverse origin/$MAIN..HEAD)"
+[[ -n "$COMMITS" ]] || die "nothing to land: HEAD has no commits that are not on origin/$MAIN"
 
 ALL_REVERTS=1
 for c in $COMMITS; do
@@ -234,7 +239,7 @@ PRE_START=$SECONDS
 
 # Migration timestamps: against main, the branch itself, and every live queue entry (they land first).
 say "checking the timestamps of the migrations this branch adds"
-clash="$(python3 "$HERE/land-checks.py" migrations --base origin/main --head "$HEAD_SHA" --queue "$QUEUE" 2>&1)"
+clash="$(python3 "$HERE/land-checks.py" migrations --base origin/$MAIN --head "$HEAD_SHA" --queue "$QUEUE" 2>&1)"
 case $? in
   0) ;;
   1)
@@ -249,23 +254,23 @@ esac
 # The branch as the train will stack it: a throwaway worktree on origin/main, the same cherry-pick, then the
 # reverts guard on that view (it judges a range whose base is an ancestor of its head, which this branch, made
 # on an older main, often is not). Not named land-train.*: those are the running train's.
-PICKS_PRE="$(git rev-list --reverse --no-merges --right-only --cherry-pick "origin/main...$HEAD_SHA")"
+PICKS_PRE="$(git rev-list --reverse --no-merges --right-only --cherry-pick "origin/$MAIN...$HEAD_SHA")"
 if [[ -n "$PICKS_PRE" ]]; then
-  say "stacking the branch on origin/main, as the train will, to check it undoes nothing already there"
-  { PRE_DIR="$(mktemp -d "$TRAIN_PARENT/land-pre.XXXXXX")" && wt add -q --detach "$PRE_DIR" origin/main; } ||
-    die "cannot create a worktree to stack the branch on origin/main"
+  say "stacking the branch on origin/$MAIN, as the train will, to check it undoes nothing already there"
+  { PRE_DIR="$(mktemp -d "$TRAIN_PARENT/land-pre.XXXXXX")" && wt add -q --detach "$PRE_DIR" origin/$MAIN; } ||
+    die "cannot create a worktree to stack the branch on origin/$MAIN"
   # shellcheck disable=SC2086 # one word per commit
   if ! git -C "$PRE_DIR" -c core.hooksPath=/dev/null cherry-pick $PICKS_PRE >>"$PRE_LOG" 2>&1; then
     REFUSE_DETAILS+=("conflicting: $(git -C "$PRE_DIR" diff --name-only --diff-filter=U 2>/dev/null | paste -sd' ' | cut -c1-300)")
     git -C "$PRE_DIR" cherry-pick --abort 2>/dev/null
     REFUSE_LOG="$PRE_LOG"
-    REFUSE_CODE=conflict die "this branch conflicts with origin/main -- rebase and resolve it on the branch, then land again"
+    REFUSE_CODE=conflict die "this branch conflicts with origin/$MAIN -- rebase and resolve it on the branch, then land again"
   fi
-  ( cd "$PRE_DIR" && python3 "$REL/check-landing-reverts.py" --base origin/main --head HEAD ) 2>&1 | tee -a "$PRE_LOG"
+  ( cd "$PRE_DIR" && python3 "$REL/check-landing-reverts.py" --base origin/$MAIN --head HEAD ) 2>&1 | tee -a "$PRE_LOG"
   if [[ "${PIPESTATUS[0]}" != 0 ]]; then
     REFUSE_GATES=(landing-reverts)
     REFUSE_LOG="$PRE_LOG"
-    REFUSE_CODE=reverts die "stacked on origin/main, this branch undoes work already on main, or the check could not decide (above, with the fix)"
+    REFUSE_CODE=reverts die "stacked on origin/$MAIN, this branch undoes work already on $MAIN, or the check could not decide (above, with the fix)"
   fi
   drop_prequeue
 fi
@@ -427,7 +432,7 @@ drop_stale_train_worktrees() {
 
 # ---- 3. never onto a red main ---------------------------------------------------------------------
 main_verdict() {  # prints "<conclusion> <run id>" of main's latest COMPLETED, non-cancelled CI run, or "none"
-  gh run list --branch main --workflow "$CI_WORKFLOW" --event push --status completed --limit 20 \
+  gh run list --branch "$MAIN" --workflow "$CI_WORKFLOW" --event push --status completed --limit 20 \
     --json conclusion,databaseId \
     --jq '[.[] | select(.conclusion != "cancelled" and .conclusion != "skipped")][0] | if . == null then "none" else "\(.conclusion) \(.databaseId)" end'
 }
@@ -485,7 +490,7 @@ main_ci_gate() {
       say "main's latest CI run is '$verdict'; landing because every commit is a revert"
       return 0
     fi
-    refuse="main's latest completed CI run is '$verdict'. Revert the change that broke it first (git revert <sha>, land that), then land this. Check: gh run list --branch main --workflow $CI_WORKFLOW"
+    refuse="main's latest completed CI run is '$verdict'. Revert the change that broke it first (git revert <sha>, land that), then land this. Check: gh run list --branch $MAIN --workflow $CI_WORKFLOW"
     REFUSE_DETAILS=()
     [[ -n "$run_id" ]] || refuse_main_red "$refuse"
     REFUSE_DETAILS+=("main CI run: gh run view $run_id")
@@ -537,12 +542,12 @@ act_on_result() {
   case "$kind" in
     landed)
       [[ "$(git rev-parse HEAD)" == "$HEAD_SHA" ]] ||
-        REFUSE_CODE=amended die "${HEAD_SHA:0:8} landed in ${detail:0:8}, but this branch has since changed, and that change is NOT on main -- land again"
+        REFUSE_CODE=amended die "${HEAD_SHA:0:8} landed in ${detail:0:8}, but this branch has since changed, and that change is NOT on $MAIN -- land again"
       # Moved, not rebased: every commit here is on main already.
-      git fetch -q origin main || say "landed, but could not fetch origin/main to move this branch"
-      git reset -q --keep origin/main || say "landed; this branch could not move onto main, so it stays where it was"
-      say "landed on main in ${detail:0:8}. CI on main runs as detection after the fact:"
-      echo "    gh run list --branch main --workflow $CI_WORKFLOW --commit $detail"
+      git fetch -q origin "$MAIN" || say "landed, but could not fetch origin/$MAIN to move this branch"
+      git reset -q --keep origin/$MAIN || say "landed; this branch could not move onto $MAIN, so it stays where it was"
+      say "landed on $MAIN in ${detail:0:8}. CI on $MAIN runs as detection after the fact:"
+      echo "    gh run list --branch $MAIN --workflow $CI_WORKFLOW --commit $detail"
       echo "    Clean up: git worktree remove <this worktree>, and delete the branch."
       exit 0 ;;
     red)
@@ -550,7 +555,7 @@ act_on_result() {
       REFUSE_CULPRIT="yes (red alone)"
       REFUSE_LOG="$detail"
       REFUSE_CODE=red die "the local gates are red on this branch alone (log: $detail) -- fix on the branch and land again" ;;
-    conflict) REFUSE_CODE=conflict die "this branch conflicts with origin/main ($detail) -- rebase and resolve it on the branch, then land again" ;;
+    conflict) REFUSE_CODE=conflict die "this branch conflicts with origin/$MAIN ($detail) -- rebase and resolve it on the branch, then land again" ;;
     *) die "unreadable result for this landing: $kind $detail" ;;
   esac
 }
@@ -687,8 +692,8 @@ for attempt in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
   main_ci_gate
 
   # ---- 4. stack the train and run the gates once ---------------------------------------------------
-  git fetch -q origin main || die "could not fetch origin/main"
-  BASE="$(git rev-parse origin/main)"
+  git fetch -q origin "$MAIN" || die "could not fetch origin/$MAIN"
+  BASE="$(git rev-parse origin/$MAIN)"
   drop_train_worktree
   drop_stale_train_worktrees
   TRAIN_DIR="$(mktemp -d "$TRAIN_PARENT/land-train.XXXXXX")" || die "cannot create the train's worktree"
@@ -764,9 +769,9 @@ for attempt in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
   LOG="$QUEUE/train-$$-$attempt.log"
   start_attempt
   GREEN=1
-  ( cd "$TRAIN_DIR" && python3 "$REL/check-landing-reverts.py" --base origin/main --head HEAD ) 9>&- 8>&- 2>&1 | tee "$LOG" 9>&- 8>&-
+  ( cd "$TRAIN_DIR" && python3 "$REL/check-landing-reverts.py" --base origin/$MAIN --head HEAD ) 9>&- 8>&- 2>&1 | tee "$LOG" 9>&- 8>&-
   if [[ "${PIPESTATUS[0]}" != 0 ]]; then
-    say "the stack undoes work that is already on main (listed above, with the fix)"
+    say "the stack undoes work that is already on $MAIN (listed above, with the fix)"
     GREEN=0
   fi
   if [[ "$GREEN" == 1 ]]; then
@@ -798,9 +803,9 @@ for attempt in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
     continue
   fi
 
-  git fetch -q origin main || die "could not fetch origin/main"
-  if [[ "$(git rev-parse origin/main)" != "$BASE" ]]; then
-    say "origin/main moved while the gates ran; stacking and running them again"
+  git fetch -q origin "$MAIN" || die "could not fetch origin/$MAIN"
+  if [[ "$(git rev-parse origin/$MAIN)" != "$BASE" ]]; then
+    say "origin/$MAIN moved while the gates ran; stacking and running them again"
     end_attempt aborted --reason main-moved
     continue
   fi
@@ -818,12 +823,12 @@ for attempt in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
   # ---- 5. push -----------------------------------------------------------------------------------
   TIP="$(git -C "$TRAIN_DIR" rev-parse HEAD)"
   if [[ "$DRY" == 1 ]]; then
-    say "dry run: gates green; would push ${TIP:0:8} to main"
+    say "dry run: gates green; would push ${TIP:0:8} to $MAIN"
     end_attempt green --reason dry-run
     EXIT_OUTCOME=dry-run
     exit 0
   fi
-  git -C "$TRAIN_DIR" push -q origin "HEAD:refs/heads/main" || {
+  git -C "$TRAIN_DIR" push -q origin "HEAD:refs/heads/$MAIN" || {
     say "the push was refused (not a fast-forward?); stacking again"
     end_attempt conflict --reason push-refused
     continue

@@ -22,8 +22,12 @@ import os
 from pathlib import Path
 
 DEFAULTS = {
-    # The branch every guard treats as the protected line.
+    # The branch changes land on, and the one the guards treat as the protected line. A team that
+    # lands on `dev` and promotes dev -> test -> prod sets "dev" here.
     "main_branch": "main",
+    # Branches that only a promotion may move (see landing/promote.sh): a push to one typed by hand
+    # is refused. For example ["test", "prod"].
+    "promotion_branches": [],
     # `owner/name` on GitHub. Empty = read it from `git remote get-url origin`.
     "repo": "",
     # The workflow whose conclusion is "CI" for a PR merge and for a push to the main branch.

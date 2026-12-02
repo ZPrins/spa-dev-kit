@@ -379,6 +379,9 @@ for h in sorted(lines, key=lambda h: (h["queuedAt"] or 0)):
 print(" ".join(out) + ("" if not bad else " MISMATCH " + "; ".join(bad)))
 PY
 }
+# Python on Windows ends a line with CR LF. A caller that splits and sorts this output would carry the CR
+# into the middle of what it compares, so every use goes through here.
+history_sorted() { history_vs_results | tr -d '\r' | tr " " "\n" | sort | paste -sd" "; }
 
 ORIGINAL_PATH="$PATH"
 
@@ -421,7 +424,7 @@ GREEN_REC="$(ls "$LAND_QUEUE"/attempts/*.json 2>/dev/null)"
 expect_eq "record green: named as its train log, which is gone" \
   "$(python3 -c 'import json,os,sys; r=json.load(open(sys.argv[1])); print(os.path.basename(sys.argv[1]) == "%d-%d.json" % (r["lead"], r["attempt"]), os.path.basename(r["log"]) == "train-%d-%d.log" % (r["lead"], r["attempt"]), os.path.exists(r["log"]), r["mainSha"] == sys.argv[2], r["endedAt"] >= r["startedAt"])' "$GREEN_REC" "$(git -C "$CASE/origin.git" rev-parse main)")" \
   "True True False True True"
-expect_eq "record green: one history line per branch, as its result said" "$(history_vs_results | tr " " "\n" | sort | paste -sd" ")" \
+expect_eq "record green: one history line per branch, as its result said" "$(history_sorted)" \
   "a:landed b:landed c:landed"
 
 # ---- a bad branch: the rest land, only it is refused -----------------------------------------------
@@ -734,7 +737,7 @@ expect_eq "dry: the other branch landed" "$(on_main b)" 1
 expect_eq "dry: not stacked, two gate runs" "$(gate_runs)" 2
 expect_eq "record dry: a dry-run attempt, green, nothing landed" \
   "$(attempts | tr '|' '\n' | grep '^dry-run')" "dry-run a /  -> green  /  / "
-expect_eq "record dry: history" "$(history_vs_results | tr " " "\n" | sort | paste -sd" ")" "a:dry-run b:landed"
+expect_eq "record dry: history" "$(history_sorted)" "a:dry-run b:landed"
 
 # ---- amended while waiting: not the commit that was checked, so not landed -------------------------
 new_case amended
@@ -751,7 +754,7 @@ expect_eq "amended: it is refused" "$(result_of "$B")" 2
 expect_eq "amended: nothing of it reached main" "$(on_main 'b amended')$(on_main b)" 00
 if grep -q 'changed while' "$CASE/b.log"; then ok "amended: the refusal says so"; else fail "amended: wording: $(tail -2 "$CASE/b.log")"; fi
 # b refuses itself -- no result file -- and still writes it down.
-expect_eq "record amended: history" "$(history_vs_results | tr " " "\n" | sort | paste -sd" ")" "a:landed b:amended"
+expect_eq "record amended: history" "$(history_sorted)" "a:landed b:amended"
 summary_has b "summary amended: says to land again" "[land] REFUSED amended: b " "[land]   next: the branch moved after it was queued"
 expect_eq "summary amended: in its history line" "$(history_summary b | cut -d'|' -f1-2)" "amended|n/a"
 
@@ -1046,6 +1049,38 @@ fl = [json.loads(x) for x in open(p)] if os.path.exists(p) else []
 print(len(fl), sorted({(x["v"], x["gate"], x["test"]) for x in fl}),
       all(os.path.basename(x["log"]) == "train-%d-%d.log" % (x["lead"], x["attempt"]) for x in fl))' "$LAND_QUEUE")" \
   "3 [(1, 'db', 'Backend.Tests.RTests.It_breaks')] True"
+
+# ---- the branch changes land on is a setting, not `main` ----------------------------------------------
+# A team that lands on `dev` and promotes dev -> test -> prod: the train stacks on origin/dev, asks for
+# dev's CI state and pushes to dev. `main` is another branch and nothing reaches it.
+new_case target_dev
+(
+  cd "$CASE/main" || exit 1
+  mkdir -p .claude
+  printf '{ "main_branch": "dev" }\n' > .claude/dev-kit.json
+  git add .claude/dev-kit.json
+  git commit -q -m "this repository lands on dev"
+  git push -q origin HEAD:refs/heads/dev
+  git fetch -q origin
+)
+for name in a b; do
+  git -C "$CASE/main" worktree add -q -b "$name" "$CASE/wt-$name" origin/dev
+  ( cd "$CASE/wt-$name" && git config user.email t@example.invalid && git config user.name t &&
+    echo "$name" > "$name.txt" && git add "$name.txt" && git commit -q -m "$name
+
+Change-Class: REFACTOR" )
+done
+queue_in_order a b
+on_branch() { git -C "$CASE/origin.git" log "$1" --format=%s | grep -c -x -F "$2"; }
+expect_eq "target dev: both land" "$codes" 00
+expect_eq "target dev: one gate run" "$(gate_runs)" 1
+expect_eq "target dev: both are on dev" "$(on_branch dev a)$(on_branch dev b)" 11
+expect_eq "target dev: nothing reached main" "$(on_branch main a)$(on_branch main b)" 00
+expect_eq "target dev: a landed worktree ends on dev's tip" "$(git -C "$CASE/wt-a" rev-parse HEAD)" "$(git -C "$CASE/origin.git" rev-parse dev)"
+if grep -q -h -F "landed on dev in" "$CASE"/a.log; then ok "target dev: the landing names the branch it landed on"; else fail "target dev: wording: $(tail -n 3 "$CASE/a.log")"; fi
+git -C "$CASE/main" worktree add -q -B dev "$CASE/wt-dev" origin/dev
+( cd "$CASE/wt-dev" && bash scripts/landing/land.sh > "$CASE/on-dev.log" 2>&1 ); rc=$?
+expect_eq "target dev: land.sh refuses to run from dev itself" "$rc" 2
 
 echo
 if [[ "$FAILS" -gt 0 ]]; then

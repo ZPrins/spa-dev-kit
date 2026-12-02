@@ -23,5 +23,6 @@
     "*/types/api/*.d.ts",
     "*.g.cs",
     "*ModelSnapshot.cs"
-  ]
+  ],
+  "promotion_branches": []
 }

@@ -94,7 +94,7 @@ design, observability, API design, security, tenancy, edge and gateway.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `main_branch` | `main` | The protected branch |
+| `main_branch` | `main` | The branch changes land on, which the guards protect. `dev` for a team that lands on `dev` |
 | `repo` | from `git remote` | `owner/name` on GitHub |
 | `ci_workflow` | `.github/workflows/ci.yml` | The workflow whose conclusion counts as CI |
 | `pr_body_workflow` | none | A second workflow that must be green before a PR merge |

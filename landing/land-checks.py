@@ -8,7 +8,7 @@ main's red CI run red only because the network failed? -- and the settings it re
     land-checks.py --selftest
 
 config: one landing setting from `.claude/dev-kit.json` at the top of the worktree, or its default:
-`ci_workflow` (a path), `land_train_cap` (a number), `land_main_ci` (`on` or `off`). A missing or unreadable
+`ci_workflow` (a path), `land_train_cap` (a number), `land_main_ci` (`on` or `off`), `main_branch` (a name). A missing or unreadable
 file is the defaults.
 
 migrations: every migration file the branch ADDS (merge-base(base, head)..head) in any `Migrations` folder,
@@ -38,7 +38,7 @@ import tempfile
 
 MIGRATION = re.compile(r"^(?:.*/)?Migrations/(\d{14})_([A-Za-z0-9_]+?)(?:\.Designer)?\.cs$")
 
-SETTINGS = {"ci_workflow": ".github/workflows/ci.yml", "land_train_cap": 6, "land_main_ci": True}
+SETTINGS = {"ci_workflow": ".github/workflows/ci.yml", "land_train_cap": 6, "land_main_ci": True, "main_branch": "main"}
 
 TRANSIENT = [
     ("IncompleteRead", re.compile(r"\bIncompleteRead\b")),
@@ -135,7 +135,7 @@ def cmd_migrations(args):
     for (ts, name), path in sorted(mine.items()):
         for (ts2, name2), path2 in sorted(on_main.items()):
             if ts2 == ts and name2 != name:
-                clashes.append((ts, path, path2, "origin/main"))
+                clashes.append((ts, path, path2, opts["--base"] if opts["--base"].startswith("origin/") else "origin/main"))
         for (ts2, name2), path2 in sorted(mine.items()):
             if ts2 == ts and name2 > name:
                 clashes.append((ts, path, path2, "this branch"))
@@ -284,4 +284,6 @@ def main(argv):
 
 
 if __name__ == "__main__":
+    for _stream in (sys.stdout, sys.stderr):      # LF on every platform: bash reads this output
+        _stream.reconfigure(newline="\n")
     sys.exit(main(sys.argv))
