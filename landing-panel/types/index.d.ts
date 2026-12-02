@@ -74,7 +74,17 @@ export type Landing = {
 export type MainCommit = { sha: string; at: number; subject: string; outcome: 'pass' | 'fail' | 'running' | 'none'; push: number }
 export type MainCi = { state: 'pass' | 'fail' | 'running' | 'none' | 'unknown'; sha: string | null; commits: MainCommit[] }
 /** `cpu` is the share of the processors that is busy, 0 to 1. `load` is null on Windows, which has no load average. */
-export type Host = { cpu?: number | null; load: number[] | null; cores: number; memTotalMb: number; memAvailMb: number }
+export type Host = {
+  cpu?: number | null
+  load: number[] | null
+  cores: number
+  memTotalMb: number
+  memAvailMb: number
+  /** The disk the repository is on: how full, and megabytes a second since the last look (null where the machine does not say). */
+  disk?: { totalGb: number; freeGb: number; readMbps: number | null; writeMbps: number | null } | null
+  /** Megabytes a second on the busiest interface since the last look. */
+  net?: { downMbps: number | null; upMbps: number | null } | null
+}
 
 /** What bin/snapshot.py prints. */
 export type Snapshot = {

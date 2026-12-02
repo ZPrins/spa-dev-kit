@@ -109,6 +109,24 @@ class SnapshotTests(unittest.TestCase):
         again = self.read()["host"]["cpu"]
         self.assertTrue(isinstance(again, float) and 0.0 <= again <= 1.0, again)
 
+    def test_the_host_reports_its_disk_and_its_network(self):
+        s = self.read()
+        (self.repo / "noise.bin").write_bytes(os.urandom(4 * 2**20))           # something for the disk to do
+        time.sleep(0.3)
+        s = self.read()
+        disk, net = s["host"]["disk"], s["host"]["net"]
+        print("\nhost as this machine reports it:", json.dumps(s["host"]))
+        self.assertGreater(disk["totalGb"], 0)
+        self.assertTrue(0 <= disk["freeGb"] <= disk["totalGb"], disk)
+        for key in ("readMbps", "writeMbps"):                                 # a rate, or None where the machine does not say
+            self.assertTrue(disk[key] is None or (isinstance(disk[key], (int, float)) and 0 <= disk[key] < 100000), disk)
+        if net is not None:
+            for key in ("downMbps", "upMbps"):
+                self.assertTrue(net[key] is None or (isinstance(net[key], (int, float)) and 0 <= net[key] < 100000), net)
+        if os.name != "nt":                                                   # Linux always says both
+            self.assertIsNotNone(disk["writeMbps"])
+            self.assertIsNotNone(net)
+
     @unittest.skipUnless(shutil.which("cksum"), "needs the cksum program land.sh uses")
     def test_the_queue_it_reads_by_default_is_the_one_land_sh_writes(self):
         common = subprocess.run(["git", "-C", str(self.repo), "rev-parse", "--path-format=absolute", "--git-common-dir"],

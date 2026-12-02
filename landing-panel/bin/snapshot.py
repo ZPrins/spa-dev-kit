@@ -30,6 +30,7 @@ import glob
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -402,34 +403,163 @@ def cpu_times():
     return sum(numbers) - numbers[3] - numbers[4], sum(numbers)       # all but idle and waiting on disk
 
 
-def cpu_busy(cache_dir):
-    """The share of the processors that was busy, 0 to 1, since the last time anyone asked (or over a fifth
-    of a second, the first time). None when the machine does not say."""
-    path = os.path.join(cache_dir, "cpu.json")
-    now = cpu_times()
-    if now is None:
-        return None
-    before = read_json(path)
-    if not (before and 0 < NOW - before.get("at", 0) < 60 and now[1] > before.get("total", 0)):
-        time.sleep(0.2)                              # no recent sample to measure from: take two now
-        before = {"busy": now[0], "total": now[1]}
-        now = cpu_times()
-        if now is None or now[1] <= before["total"]:
+def disk_counters(drive_of):
+    """(bytes read, bytes written) since the machine started; None when it does not say.
+
+    Linux: every whole disk in /proc/diskstats (not its partitions, not loop or RAM devices).
+    Windows: the drive the repository is on, asked for its own counters.
+    """
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+
+        class DiskPerformance(ctypes.Structure):
+            _fields_ = [("BytesRead", ctypes.c_longlong), ("BytesWritten", ctypes.c_longlong),
+                        ("ReadTime", ctypes.c_longlong), ("WriteTime", ctypes.c_longlong), ("IdleTime", ctypes.c_longlong),
+                        ("ReadCount", wintypes.DWORD), ("WriteCount", wintypes.DWORD), ("QueueDepth", wintypes.DWORD),
+                        ("SplitCount", wintypes.DWORD), ("QueryTime", ctypes.c_longlong),
+                        ("StorageDeviceNumber", wintypes.DWORD), ("StorageManagerName", ctypes.c_wchar * 8)]
+
+        drive = os.path.splitdrive(os.path.abspath(drive_of))[0]
+        if len(drive) != 2 or drive[1] != ":":
             return None
-    share = (now[0] - before["busy"]) / (now[1] - before["total"])
+        try:
+            kernel = ctypes.windll.kernel32
+            kernel.CreateFileW.restype = wintypes.HANDLE
+            kernel.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p,
+                                           wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+            kernel.DeviceIoControl.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD,
+                                               ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD), ctypes.c_void_p]
+            kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+            # No access asked for: enough to read the counters, and it needs no administrator.
+            handle = kernel.CreateFileW("\\\\.\\" + drive, 0, 3, None, 3, 0, None)
+            if handle is None or handle == wintypes.HANDLE(-1).value:
+                return None
+            try:
+                perf, got = DiskPerformance(), wintypes.DWORD(0)
+                if not kernel.DeviceIoControl(handle, 0x00070020, None, 0, ctypes.byref(perf), ctypes.sizeof(perf), ctypes.byref(got), None):
+                    return None
+                return perf.BytesRead, perf.BytesWritten
+            finally:
+                kernel.CloseHandle(handle)
+        except (AttributeError, OSError, ValueError):
+            return None
+    read_total = write_total = 0
+    found = False
+    for line in (read("/proc/diskstats") or "").splitlines():
+        fields = line.split()
+        if len(fields) < 10 or fields[2].startswith(("loop", "ram", "zram")) or not os.path.isdir(f"/sys/block/{fields[2]}"):
+            continue                # /sys/block lists whole disks only: a partition is not there
+        try:
+            read_total += int(fields[5]) * 512
+            write_total += int(fields[9]) * 512
+            found = True
+        except ValueError:
+            pass
+    return (read_total, write_total) if found else None
+
+
+def net_counters():
+    """(bytes received, bytes sent) since the machine started, on the interface that has carried most; None
+    when the machine does not say. One interface, not a sum: a machine lists the same traffic again under
+    bridges, virtual switches and filter layers, and adding them counts it several times."""
+    best = None
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+
+        class IfRow(ctypes.Structure):
+            _fields_ = [("wszName", ctypes.c_wchar * 256), ("dwIndex", wintypes.DWORD), ("dwType", wintypes.DWORD),
+                        ("dwMtu", wintypes.DWORD), ("dwSpeed", wintypes.DWORD), ("dwPhysAddrLen", wintypes.DWORD),
+                        ("bPhysAddr", ctypes.c_ubyte * 8), ("dwAdminStatus", wintypes.DWORD), ("dwOperStatus", wintypes.DWORD),
+                        ("dwLastChange", wintypes.DWORD), ("dwInOctets", wintypes.DWORD), ("dwInUcastPkts", wintypes.DWORD),
+                        ("dwInNUcastPkts", wintypes.DWORD), ("dwInDiscards", wintypes.DWORD), ("dwInErrors", wintypes.DWORD),
+                        ("dwInUnknownProtos", wintypes.DWORD), ("dwOutOctets", wintypes.DWORD), ("dwOutUcastPkts", wintypes.DWORD),
+                        ("dwOutNUcastPkts", wintypes.DWORD), ("dwOutDiscards", wintypes.DWORD), ("dwOutErrors", wintypes.DWORD),
+                        ("dwOutQLen", wintypes.DWORD), ("dwDescrLen", wintypes.DWORD), ("bDescr", ctypes.c_ubyte * 256)]
+
+        try:
+            helper = ctypes.windll.iphlpapi
+            size = wintypes.ULONG(0)
+            helper.GetIfTable(None, ctypes.byref(size), False)
+            if size.value < 4:
+                return None
+            table = ctypes.create_string_buffer(size.value)
+            if helper.GetIfTable(table, ctypes.byref(size), False) != 0:
+                return None
+            count = wintypes.DWORD.from_buffer(table).value
+            for i in range(count):
+                offset = 4 + i * ctypes.sizeof(IfRow)
+                if offset + ctypes.sizeof(IfRow) > size.value:
+                    break
+                row = IfRow.from_buffer(table, offset)
+                if row.dwType == 24:                    # the loopback interface
+                    continue
+                pair = (row.dwInOctets, row.dwOutOctets)
+                if best is None or sum(pair) > sum(best):
+                    best = pair
+        except (AttributeError, OSError, ValueError):
+            return None
+        return best
+    for line in (read("/proc/net/dev") or "").splitlines()[2:]:
+        name, _, rest = line.partition(":")
+        fields = rest.split()
+        if name.strip() == "lo" or len(fields) < 9:
+            continue
+        try:
+            pair = (int(fields[0]), int(fields[8]))
+        except ValueError:
+            continue
+        if best is None or sum(pair) > sum(best):
+            best = pair
+    return best
+
+
+def rates(cache_dir, drive_of):
+    """What the machine did between the last reading and this one: the share of the processors that was busy,
+    and megabytes a second read from disk, written to it, received and sent. The first time, over a fifth
+    of a second. Each is None when the machine does not say."""
+    path = os.path.join(cache_dir, "host.json")
+
+    def sample():
+        return {"at": time.time(), "cpu": cpu_times(), "disk": disk_counters(drive_of), "net": net_counters()}
+
+    now = sample()
+    before = read_json(path)
+    if not (isinstance(before, dict) and 0.05 < now["at"] - before.get("at", 0) < 60):
+        before = now
+        time.sleep(0.2)                              # no recent reading to measure from: take two now
+        now = sample()
+    seconds = max(now["at"] - before["at"], 1e-6)
+
+    def per_second(key, index, wraps_at=None):
+        a, b = before.get(key), now.get(key)
+        if not a or not b:
+            return None
+        moved = b[index] - a[index]
+        if moved < 0 and wraps_at:                   # a counter that starts again from nought (32 bits on Windows)
+            moved += wraps_at
+        return round(max(0, moved) / seconds / 2**20, 2) if moved >= 0 else None
+
+    cpu = None
+    if before.get("cpu") and now.get("cpu") and now["cpu"][1] > before["cpu"][1]:
+        cpu = round(min(1.0, max(0.0, (now["cpu"][0] - before["cpu"][0]) / (now["cpu"][1] - before["cpu"][1]))), 3)
+    wrap = 2**32 if os.name == "nt" else None
     try:
         os.makedirs(cache_dir, exist_ok=True)
         tmp = f"{path}.{os.getpid()}"
         with open(tmp, "w", encoding="utf-8") as f:
-            json.dump({"at": NOW, "busy": now[0], "total": now[1]}, f)
+            json.dump(now, f)
         os.replace(tmp, path)
     except OSError:
         pass
-    return round(min(1.0, max(0.0, share)), 3)
+    return {"cpu": cpu, "diskRead": per_second("disk", 0), "diskWrite": per_second("disk", 1),
+            "netDown": per_second("net", 0, wrap), "netUp": per_second("net", 1, wrap)}
 
 
-def host(cache_dir):
-    """Processor use and memory of the machine. `load` is None on Windows, which has no load average."""
+def host(cache_dir, drive_of):
+    """Processor, memory, disk and network of the machine. `load` is None on Windows, which has no load
+    average; the disk is the one the repository is on."""
     load, total, avail = None, 0, 0
     if os.name == "nt":
         import ctypes
@@ -459,7 +589,16 @@ def host(cache_dir):
                 total = int(value.split()[0]) // 1024
             elif key == "MemAvailable" and value.split():
                 avail = int(value.split()[0]) // 1024
-    return {"cpu": cpu_busy(cache_dir), "load": load, "cores": os.cpu_count() or 1, "memTotalMb": total, "memAvailMb": avail}
+    moved = rates(cache_dir, drive_of)
+    try:
+        usage = shutil.disk_usage(drive_of)
+        disk = {"totalGb": round(usage.total / 2**30, 1), "freeGb": round(usage.free / 2**30, 1),
+                "readMbps": moved["diskRead"], "writeMbps": moved["diskWrite"]}
+    except OSError:
+        disk = None
+    net = None if moved["netDown"] is None and moved["netUp"] is None else {"downMbps": moved["netDown"], "upMbps": moved["netUp"]}
+    return {"cpu": moved["cpu"], "load": load, "cores": os.cpu_count() or 1, "memTotalMb": total, "memAvailMb": avail,
+            "disk": disk, "net": net}
 
 
 def snapshot(start, queue_override, with_ci):
@@ -497,7 +636,7 @@ def snapshot(start, queue_override, with_ci):
     return {"now": NOW, "installed": True, "repo": os.path.basename(main), "queue": queue,
             "branch": branch, "halving": halving, "limit": (halving + 1) // 2 if halving > 0 else cap,
             "entries": entries, "train": train, "prequeue": before, "needsFixing": needs, "landings": landings,
-            "mainCi": ci, "host": host(cache_dir)}
+            "mainCi": ci, "host": host(cache_dir, top)}
 
 
 def main(argv):

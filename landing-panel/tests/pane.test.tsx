@@ -142,6 +142,38 @@ test('on Linux the host shows processor use with the load average beside it', as
   await ui.unmount()
 })
 
+test('the host shows how full the disk is, its speed, and the network', async ($, on) => {
+  const { clock } = engine(on, {
+    ...IDLE,
+    host: { cpu: 0.5, load: null, cores: 8, memTotalMb: 16384, memAvailMb: 8192,
+      disk: { totalGb: 931.5, freeGb: 412.2, readMbps: 0.4, writeMbps: 22.26 }, net: { downMbps: 1.65, upMbps: 0.03 } },
+  })
+  await $.session.start({ cwd: 'C:\\work\\shop', surface: 'vscode', isInteractive: true })
+  await clock.settle()
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  const diskLine = (await ui.find({ type: 'Text', text: /DISK/ }))?.text ?? 'NOTHING'
+  expect(diskLine).toContain('519 of 932 GB')
+  expect(diskLine).toContain('read 0.4  write 22 MB/s')
+  expect((await ui.find({ type: 'Text', text: /NET/ }))?.text ?? 'NOTHING').toContain('↓ 1.6  ↑ 0.0 MB/s')
+  await ui.unmount()
+})
+
+test('a disk that reports no speed shows how full it is, and a machine with no network figure shows no network line', async ($, on) => {
+  const { clock } = engine(on, {
+    ...IDLE,
+    host: { cpu: 0.5, load: null, cores: 8, memTotalMb: 16384, memAvailMb: 8192,
+      disk: { totalGb: 500, freeGb: 100, readMbps: null, writeMbps: null }, net: null },
+  })
+  await $.session.start({ cwd: 'C:\\work\\shop', surface: 'vscode', isInteractive: true })
+  await clock.settle()
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  const diskLine = (await ui.find({ type: 'Text', text: /DISK/ }))?.text ?? 'NOTHING'
+  expect(diskLine).toContain('400 of 500 GB')
+  expect(diskLine).not.toContain('MB/s')
+  expect(await ui.find({ type: 'Text', text: /NET/ })).toBeUndefined()
+  await ui.unmount()
+})
+
 test('a reader too old to report processor use still draws the host', async ($, on) => {
   const { clock } = engine(on, { ...IDLE, host: { load: null, cores: 4, memTotalMb: 8192, memAvailMb: 4096 } })
   await $.session.start({ cwd: 'C:\\work\\shop', surface: 'vscode', isInteractive: true })

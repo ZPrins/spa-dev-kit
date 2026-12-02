@@ -210,6 +210,12 @@ export const register: Register = on => {
     const cpuShare = host && typeof host.cpu === 'number' ? host.cpu : null
     const load1 = host?.load ? (host.load[0] ?? 0) : null
     const memUsed = host && host.memTotalMb > 0 ? 1 - host.memAvailMb / host.memTotalMb : 0
+    // The disk is the one the repository is on. Its speed and the network's are megabytes a second since
+    // the last look; either is left out where the machine does not report it.
+    const disk = host?.disk ?? null
+    const diskUsed = disk && disk.totalGb > 0 ? 1 - disk.freeGb / disk.totalGb : 0
+    const net = host?.net ?? null
+    const rate = (v: number) => (v < 10 ? v.toFixed(1) : v.toFixed(0))
     const hostView = host ? (
       <Box flexDirection="column">
         <Text wrap="truncate-end">
@@ -222,6 +228,19 @@ export const register: Register = on => {
           <Text dimColor>{'RAM  '}</Text>{bar(memUsed)}
           <Text>{` ${((host.memTotalMb - host.memAvailMb) / 1024).toFixed(0)} of ${(host.memTotalMb / 1024).toFixed(0)} GB`}</Text>
         </Text>
+        {disk ? (
+          <Text wrap="truncate-end">
+            <Text dimColor>{'DISK '}</Text>{bar(diskUsed)}
+            <Text>{` ${(disk.totalGb - disk.freeGb).toFixed(0)} of ${disk.totalGb.toFixed(0)} GB`}</Text>
+            <Text dimColor>{disk.readMbps !== null && disk.writeMbps !== null ? `  ·  read ${rate(disk.readMbps)}  write ${rate(disk.writeMbps)} MB/s` : ''}</Text>
+          </Text>
+        ) : null}
+        {net ? (
+          <Text wrap="truncate-end">
+            <Text dimColor>{'NET  '}</Text>
+            <Text>{`↓ ${rate(net.downMbps ?? 0)}  ↑ ${rate(net.upMbps ?? 0)} MB/s`}</Text>
+          </Text>
+        ) : null}
       </Box>
     ) : null
 
