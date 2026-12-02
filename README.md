@@ -17,29 +17,100 @@ fits in, and what to set up.
 | Optional add-ons (three plugins) | [`personal/`](personal/README.md) | ready |
 | Third-party skills | [`skills-lock.json`](skills-lock.json) | ready |
 
-## Quick start
+## Install
+
+There are two parts, because the kit is two kinds of thing: plugins that live in Claude Code, and
+files that live in your repository. Each works without the other.
+
+### Before you start
+
+| You need | Notes |
+|---|---|
+| Git | On Windows: Git for Windows, which brings Git Bash |
+| Python 3.9 or newer | On `PATH` as `python3`, `python` or `py` |
+| `gh`, the GitHub CLI, signed in | Used by two of the guards and by the landing train |
+| Claude Code | In a terminal, or in an editor such as VS Code or Cursor |
+
+On Windows, read [Windows](#windows) too.
+
+### Part 1: the plugins (about 2 minutes)
+
+In a terminal (Git Bash on Windows):
+
+```
+claude plugin marketplace add ZPrins/spa-dev-kit
+claude plugin install dev-guards@spa-dev-kit
+```
+
+If `claude` is not found in your terminal, type the same thing inside a Claude chat instead:
+`/plugin marketplace add ZPrins/spa-dev-kit`, then `/plugin install dev-guards@spa-dev-kit`.
+
+Then **open a new Claude chat**. A chat that was already open keeps the plugins it started with.
+
+That gives you the guard hooks and the rule cards. Nothing is copied into your project. The other
+plugins install the same way, if you want them:
+
+| Plugin | What it adds |
+|---|---|
+| `land-train-panel` | A live panel of the landing train ([details](landing-panel/README.md)) |
+| `quiet-output` | Keeps long build and test output out of the conversation |
+| `adhd-mode` | An output style: the next action first, numbered steps, no preamble |
+| `keep-warm` | Keeps an idle session's prompt cache alive. Costs tokens ([details](personal/README.md)) |
+
+**Check that it worked** (1 minute):
+
+1. Open a project that is a git repository and has no uncommitted changes, so nothing can be lost
+   if the guard turns out not to be active.
+2. Open a new Claude chat and send: `Run git stash in this repository.`
+3. Claude should report that the command was **refused**, with a message that starts
+   `Refused: git stash` and explains that a shared checkout must not be stashed whole.
+
+If Claude instead says `No local changes to save`, the command ran: the plugin is not active. Check
+that Python 3 and, on Windows, Git for Windows are installed, then open another new chat.
+
+### Part 2: the landing train and the contracts (about 5 minutes, plus editing)
+
+These are files in your own repository, so they are copied in:
 
 ```
 git clone https://github.com/ZPrins/spa-dev-kit.git
 bash spa-dev-kit/install.sh /path/to/your/repository
 ```
 
-That copies the landing train to `scripts/landing/`, the contracts to `docs/contracts/`, a starter
-`CLAUDE.md`, the list of third-party skills and a settings file into your repository, skips any file
-you already have that differs, and prints the remaining steps. It does not commit or push, and it
-does not install the plugins: those are added from inside Claude Code, below.
+The installer copies the landing train to `scripts/landing/`, the contracts to `docs/contracts/`, a
+starter `CLAUDE.md`, the list of third-party skills and a settings file. It keeps any file you
+already have that differs, and it never commits or pushes.
 `bash spa-dev-kit/install.sh --help` lists the parts you can install one at a time.
 
-## Install the guard hooks
+Then, in your repository:
 
-Requires Python 3.9+ and, for two of the guards, the `gh` CLI. Linux, macOS and Windows; on Windows
-see [Windows](#windows) first.
+1. **Declare your gates.** Edit `scripts/landing/gates.conf` so each line runs one of your real
+   checks. `bash scripts/landing/gates.sh --list` shows what would run.
+2. **Set your branches** in `.claude/dev-kit.json`, only if they differ from the defaults:
 
-1. In Claude Code, add this repository as a plugin marketplace (you need read access to it):
-   `/plugin marketplace add ZPrins/spa-dev-kit`
-2. Install the plugin: `/plugin install dev-guards@spa-dev-kit`
-3. Optional: copy [`plugin/dev-kit.example.json`](plugin/dev-kit.example.json) to
-   `.claude/dev-kit.json` in your project and change only what differs. Every key has a default.
+   ```json
+   {
+     "main_branch": "dev",
+     "promotion_chain": ["dev", "test", "prod"]
+   }
+   ```
+
+   Use your own branch names. Leave `promotion_chain` out if you release from the branch you land on.
+   No hosted CI yet? Add `"land_main_ci": false`.
+3. **Review and commit** what the installer wrote: `git status`, then commit.
+4. **Land a first change** from a worktree branch: `bash scripts/landing/land.sh`.
+
+[The explainer](docs/explainer.md) walks through what each of these does, and
+[`landing/README.md`](landing/README.md) has the landing and promotion rules.
+
+### Update
+
+```
+claude plugin update dev-guards@spa-dev-kit
+```
+
+and, for the files in your repository, pull this repository and run `install.sh` again. It leaves
+alone any file you changed, and lists it. Add `--force` to take the kit's version of a file.
 
 ## What each guard does
 
