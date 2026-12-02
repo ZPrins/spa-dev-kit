@@ -61,12 +61,52 @@ Docker takes two or three seconds to answer, so the panel never waits for it: it
 answer and fetches the next in the background. The breakdown appears a few seconds after the pane
 opens, and is a few seconds behind the line above it.
 
+## Windows
+
+Linux is the reference. Windows shows the same lines in the same order, each read from Windows' own
+counters.
+
+| Part of the pane | On Windows |
+|---|---|
+| Train, gates, queue, refusals, last landings | Same as Linux: read from the same files and locks |
+| CI on the landing branch | Same as Linux |
+| CPU | Yes, without the load average, which Windows does not keep |
+| RAM | Yes |
+| DISK | Yes: how full the repository's drive is, and read and write speed over the physical drives |
+| NET | Yes |
+| Who is using the machine | Yes, when Docker is running |
+| Keep-warm | Yes, when that plugin is installed |
+
+It needs Git for Windows and Python 3.9+ (`python3`, `python` or `py`).
+
+What is proven, and how:
+
+| Checked | By |
+|---|---|
+| The reader's 16 tests, and the reader watching one real landing from start to finish | Automated, on `windows-latest`, on every push |
+| The pane draws in Claude Code inside Cursor | One person, on an earlier version that showed less |
+
+Not checked by anyone yet:
+
+- the pane as it is now, seen by a person: the DISK and NET lines, the breakdown and the keep-warm
+  section;
+- the breakdown against Docker Desktop running Linux containers. The automated Windows machine has
+  no Linux containers, so the tests there prove only that the pane never waits for Docker and copes
+  with no answer;
+- the pane opening by itself at session start.
+
+If a figure is wrong or missing on your machine, run the reader by hand, from a clone of this
+repository, and read what it reports:
+
+```
+python landing-panel/bin/snapshot.py --repo <path to your repository> --no-ci
+```
+
 ## Limits
 
-- Linux shows everything. Windows shows everything Windows has: the same lines in the same order, read
-  from the same files and locks, without the load average, which Windows does not keep. A figure a
-  machine does not report shows as "not available"; no line is left out. It needs the kit's `land.sh`
-  from the version that writes the locks it reads.
+
+- A figure a machine does not report shows as "not available"; no line is left out.
+- It needs the kit's `land.sh` from the version that writes the locks it reads.
 - One host: the queue lives in `/tmp` on the machine that lands, so the panel shows that machine's train.
 - A gate's usual time is the median of its last five runs on this host; until a gate has run once,
   its bar has no scale.
