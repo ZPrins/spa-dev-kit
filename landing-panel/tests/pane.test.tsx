@@ -51,11 +51,11 @@ function engine(on: On, snapshot: Snapshot, opens: string[] = []) {
   return { opens, clock }
 }
 
-test('an idle repository draws the queue and the landings, and does not open the pane by itself', async ($, on) => {
+test('a session in a repository with a landing train opens the pane at once, even when nobody is landing', async ($, on) => {
   const { opens, clock } = engine(on, IDLE)
   await $.session.start({ cwd: '/work/shop', surface: 'terminal', isInteractive: true })
   await clock.settle()
-  expect(opens).toEqual([])
+  expect(opens).toEqual(['landing-train'])          // opened once, by the first look at the queue
   for (const surface of ['terminal', 'vscode', 'desktop'] as const) {
     const ui = await $.ui.mount({ ...PANE, surface })
     expect((await ui.find({ type: 'Text', text: /Queue/ }))?.text ?? 'NOTHING').toContain('Queue (0)')
@@ -66,7 +66,7 @@ test('an idle repository draws the queue and the landings, and does not open the
   }
 })
 
-test('a running train opens the pane once and shows its riders, its gates and who waits', async ($, on) => {
+test('a running train shows its riders, its gates and who waits, and the pane is opened only once', async ($, on) => {
   const { opens, clock } = engine(on, RUNNING)
   await $.session.start({ cwd: '/work/shop', surface: 'vscode', isInteractive: true })
   await clock.settle()

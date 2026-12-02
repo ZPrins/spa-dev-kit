@@ -27,8 +27,8 @@ It needs the landing train in the repository ([`../landing/`](../landing/README.
 
 ## Use
 
-- The pane opens by itself the first time someone is landing in the repository: a check before the
-  queue, a queued branch or a running train. Close it when you like.
+- The pane opens by itself when you start a Claude session in a repository that has the landing train,
+  whether or not anyone is landing. Close it when you like.
 - `/landing-train` opens it by hand.
 - In a repository with no `scripts/landing/land.sh` it stays closed and asks the host almost nothing.
 - The status line shows the running train and how many are waiting.

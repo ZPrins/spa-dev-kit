@@ -6,8 +6,8 @@ import type { Entry, Gate, Landing, PreQueue, Refusal, Snapshot } from '../types
 // A live panel of the landing train of the repository this session works in. All it knows comes from
 // bin/snapshot.py, which reads what land.sh wrote down; nothing here infers anything.
 //
-// The pane opens by itself the first time someone is landing (a queued branch, a check before the queue,
-// a running train) and stays closed in a repository with no landing train. /land-train opens it by hand.
+// The pane opens by itself when a session starts in a repository that has a landing train, and stays
+// closed in one that has none. /landing-train opens it by hand.
 
 const PANE = 'landing-train'
 const POLL_MS = 3000
@@ -78,9 +78,6 @@ async function findPython($: EngineInterface): Promise<readonly string[]> {
   throw new Error('no Python 3.9 or newer found (tried python3, python, py -3)')
 }
 
-const isBusy = (s: Snapshot) =>
-  !!s.train?.running || (s.prequeue ?? []).length > 0 || (s.entries ?? []).some(e => e.alive && !e.result)
-
 async function pollOnce($: EngineInterface, force: boolean) {
   const nowMs = await $.clock.now()
   const current = await read($, snap)
@@ -133,8 +130,9 @@ async function pollOnce($: EngineInterface, force: boolean) {
       lastStatus = statusText
       $.ui.status(statusText)
     }
-    // Someone is landing: show the panel, once. After that it is the person's to close or reopen.
-    if (!opened && isBusy(next)) {
+    // A repository with a landing train: show the panel as soon as the session starts, once. After that
+    // it is the person's to close or reopen. (In a repository with none, there is nothing to show.)
+    if (!opened) {
       opened = true
       void $.ui.open({ id: PANE, title: `Landing train · ${next.repo ?? ''}` })
     }
