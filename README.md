@@ -53,10 +53,10 @@ plugins install the same way, if you want them:
 
 | Plugin | What it adds |
 |---|---|
-| `land-train-panel` | A live panel of the landing train ([details](landing-panel/README.md)) |
+| `land-train-panel` | A live panel of the landing train, and of who is using the machine ([details](#the-landing-train-panel)) |
 | `quiet-output` | Keeps long build and test output out of the conversation |
 | `adhd-mode` | An output style: the next action first, numbered steps, no preamble |
-| `keep-warm` | Keeps an idle session's prompt cache alive. Costs tokens ([details](personal/README.md)) |
+| `keep-warm` | Keeps an idle session's prompt cache alive. Costs tokens ([details](personal/README.md)). The panel shows what it is doing |
 
 **Check that it worked** (1 minute):
 
@@ -189,6 +189,7 @@ design, observability, API design, security, tenancy, edge and gateway.
 | `deploy_scripts`, `restore_scripts` | `deploy.sh`, `restore.sh` | Scripts that restart the running stack |
 | `owner_login` | none | GitHub login that counts as "the owner" in a provenance line |
 | `gated_label` | `ready-for-agent` | A label only the owner may apply; empty gates none |
+| `panel_groups` | one group for each Docker Compose project | How the panel groups containers: `{ "APP": ["shop-api", "shop-web"], "DB": ["postgres"] }`, each group a list of fragments of container names |
 
 ## Set up the landing train
 
@@ -196,8 +197,32 @@ design, observability, API design, security, tenancy, edge and gateway.
 [`landing/README.md`](landing/README.md) has the policy, the steps and the settings
 (`land_main_ci`, `land_train_cap`, `generated_files`, read from the same `.claude/dev-kit.json`).
 
+## The landing train panel
+
 To watch the train from inside Claude Code, add the panel:
-`/plugin install land-train-panel@spa-dev-kit` ([what it shows](landing-panel/README.md)).
+`/plugin install land-train-panel@spa-dev-kit`. It opens by itself when a session starts in a
+repository that has the landing train; `/landing-train` opens it by hand.
+
+It shows the running train and its gates, the queue, recent landings, whether hosted CI is green, and
+four lines about the machine: CPU, RAM, DISK and NET. Two parts are worth knowing about:
+
+- **Who is using the machine.** When Docker is running, each of the four machine lines has a key
+  under it that splits the figure by group of containers, and the CPU and RAM bars are cut into the
+  same colours:
+
+  ```
+  CPU  ████████░░░░  37% of 12 cores  ·  load 4.4
+       ■SHOP 3.0  ■GATE 2.0  ■OTH 0.3  ■HOST 2.8  cores
+  ```
+
+  A group is a Docker Compose project unless you set `panel_groups`. `GATE` is a gate's throwaway
+  database, `OTH` is every other container, and `HOST` is what no container accounts for. The
+  breakdown appears a few seconds after the pane opens, because Docker is asked in the background.
+- **Keep-warm.** With the `keep-warm` plugin installed, the panel adds three rows: how many sessions
+  are open and how many needed a ping, how many pings went out in the last hour, and when the next
+  is due. So you can see what idle sessions are costing without opening each one.
+
+[`landing-panel/README.md`](landing-panel/README.md) has everything it shows and its limits.
 
 ## Third-party skills
 
@@ -241,8 +266,9 @@ What the plugins do differently there:
 Everything in the table is tested on Windows on every push to this repository (the CI badge at the
 top): the hook tests, the launcher, a guard started as Claude Code starts it, the landing train's own
 test and the promotion test. Beyond the automated tests, one user has confirmed the guards in a live
-Claude Code session inside Cursor on Windows; a real landing and the panel have not been tried there
-by a person yet. To check a machine, in Git Bash from a clone of this repository:
+Claude Code session inside Cursor on Windows, and has seen an earlier version of the panel draw. Not
+tried there by a person yet: a real landing, and the panel's breakdown by group of containers and its
+keep-warm section. To check a machine, in Git Bash from a clone of this repository:
 
 ```
 python -m unittest discover -s plugin/hooks/tests
