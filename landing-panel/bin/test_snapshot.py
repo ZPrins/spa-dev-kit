@@ -26,7 +26,7 @@ _spec.loader.exec_module(snap)
 
 def snapshot(*args, env=None):
     out = subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, check=True,
-                         env=dict(os.environ, **(env or {})))
+                         env={**os.environ, "LAND_PANEL_NO_REFRESH": "1", **(env or {})})
     return json.loads(out.stdout.decode("utf-8"))
 
 
@@ -49,10 +49,17 @@ class SnapshotTests(unittest.TestCase):
         for fd in self.held:
             snap.unlock(fd)
             os.close(fd)
-        self.tmp.cleanup()
+        # A background refresh a test started may still have a file open for a moment, and Windows will
+        # not delete an open file: try again until it has gone.
+        for _ in range(150):
+            try:
+                self.tmp.cleanup()
+                break
+            except OSError:
+                time.sleep(0.2)
 
-    def read(self):
-        return snapshot("--repo", str(self.repo), "--queue", str(self.queue), "--no-ci", env=self.env)
+    def read(self, env=None):
+        return snapshot("--repo", str(self.repo), "--queue", str(self.queue), "--no-ci", env=dict(self.env, **(env or {})))
 
     def hold(self, path):
         """Holds the lock on `path`, as land-lock.py does for a running landing. Returns a function that lets go."""
@@ -308,7 +315,7 @@ class SnapshotTests(unittest.TestCase):
 
     def test_a_look_never_waits_for_docker_and_the_answer_arrives_in_the_background(self):
         started = time.time()
-        first = self.read()
+        first = self.read(env={"LAND_PANEL_NO_REFRESH": "0"})          # this one look may start the refresh
         self.assertLess(time.time() - started, 15)
         self.assertIn("groups", first["host"])
         cache = None

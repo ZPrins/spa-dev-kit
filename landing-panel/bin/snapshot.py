@@ -720,7 +720,9 @@ def containers(cache_dir):
     path = os.path.join(cache_dir, "containers.json")
     cached = read_json(path)
     age = time.time() - cached.get("at", 0) if isinstance(cached, dict) else None
-    if age is None or age > CONTAINERS_FRESH:
+    # LAND_PANEL_NO_REFRESH=1: read the last answer but never start a refresh (the tests set it, so that no
+    # background process outlives a test and holds a file in its folder).
+    if (age is None or age > CONTAINERS_FRESH) and os.environ.get("LAND_PANEL_NO_REFRESH") != "1":
         try:
             quiet = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
             if os.name == "nt":
