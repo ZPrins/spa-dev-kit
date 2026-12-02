@@ -88,6 +88,9 @@ jobs:
         env:
           LAND_TEST_SHOW_LOGS: "1"
         run: bash landing/check-land-train.sh
+      - name: Promotion self-test
+        if: ${{ !cancelled() }}
+        run: bash landing/check-promote.sh
       - name: Gate runner on a throwaway repository
         if: ${{ !cancelled() }}
         run: |

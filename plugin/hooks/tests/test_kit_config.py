@@ -110,6 +110,52 @@ class CiGuardConfigTests(unittest.TestCase):
         guard = load_module("ci-green-guard", {"pr_body_workflow": ".github/workflows/pr-body.yml"})
         self.assertEqual([guard.WORKFLOW_PATH, ".github/workflows/pr-body.yml"], [w[0] for w in guard.PR_WORKFLOWS])
 
+    def test_a_later_branch_of_the_chain_only_moves_through_promote_sh(self):
+        guard = load_module("ci-green-guard", {"main_branch": "develop", "promotion_chain": ["develop", "staging", "live"]})
+
+        class Any:
+            cwd = "."
+
+            def main_runs(self):
+                return []
+
+            def current_branch(self):
+                return "staging"
+
+        decide = lambda command: (guard.verdict_for(command, lambda: Any()) or (None,))[0]
+        for command in ("git push origin staging", "git push origin HEAD:refs/heads/live", "git push -f origin +x:live",
+                        "git push", "git push origin --delete live", "git push --all origin", 'bash -c "git push origin live"'):
+            self.assertEqual("deny", decide(command), command)
+        self.assertIn("promote.sh staging", guard.verdict_for("git push origin staging", lambda: Any())[1])
+        self.assertEqual("ask", decide("git push origin develop"))                 # the landing branch: the old rule
+        self.assertIsNone(decide("git push origin feature/x"))
+        self.assertIsNone(decide("git push origin --tags"))
+
+    def test_running_promote_sh_asks_and_looking_does_not(self):
+        guard = load_module("ci-green-guard", {"main_branch": "develop", "promotion_chain": ["develop", "staging", "live"]})
+        decide = lambda command: (guard.verdict_for(command, lambda: None) or (None,))[0]
+        self.assertEqual("ask", decide("bash scripts/landing/promote.sh staging"))
+        self.assertEqual("ask", decide("scripts/landing/promote.sh live --sign-off 'UAT passed, Sam, 3 March'"))
+        self.assertEqual("ask", decide("cd repo && bash scripts/landing/promote.sh live --commit abc1234"))
+        self.assertIsNone(decide("bash scripts/landing/promote.sh --status"))
+        self.assertIsNone(decide("bash scripts/landing/promote.sh live --dry-run"))
+        self.assertIsNone(decide("grep -n gate scripts/landing/promote.sh"))
+
+    def test_without_a_chain_no_branch_but_main_is_special(self):
+        guard = load_module("ci-green-guard", {})
+
+        class Any:
+            cwd = "."
+
+            def main_runs(self):
+                return []
+
+            def current_branch(self):
+                return "feature"
+
+        self.assertIsNone(guard.verdict_for("git push origin test", lambda: Any()))
+        self.assertIsNone(guard.verdict_for("git push origin prod", lambda: Any()))
+
     def test_the_ask_names_the_projects_landing_command(self):
         guard = load_module("ci-green-guard", {"land_command": "make land"})
 

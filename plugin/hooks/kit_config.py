@@ -25,9 +25,10 @@ DEFAULTS = {
     # The branch changes land on, and the one the guards treat as the protected line. A team that
     # lands on `dev` and promotes dev -> test -> prod sets "dev" here.
     "main_branch": "main",
-    # Branches that only a promotion may move (see landing/promote.sh): a push to one typed by hand
-    # is refused. For example ["test", "prod"].
-    "promotion_branches": [],
+    # The branches a change is promoted through, in order, starting with "main_branch": for example
+    # ["dev", "test", "prod"], under whatever names the team uses. Every branch after the first moves
+    # only through landing/promote.sh; a push to one typed by hand is refused.
+    "promotion_chain": [],
     # `owner/name` on GitHub. Empty = read it from `git remote get-url origin`.
     "repo": "",
     # The workflow whose conclusion is "CI" for a PR merge and for a push to the main branch.

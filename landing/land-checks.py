@@ -8,7 +8,8 @@ main's red CI run red only because the network failed? -- and the settings it re
     land-checks.py --selftest
 
 config: one landing setting from `.claude/dev-kit.json` at the top of the worktree, or its default:
-`ci_workflow` (a path), `land_train_cap` (a number), `land_main_ci` (`on` or `off`), `main_branch` (a name). A missing or unreadable
+`ci_workflow` (a path), `land_train_cap` (a number), `land_main_ci` (`on` or `off`), `main_branch` (a name),
+`promotion_chain` (one branch per line), `promotion_gates` (`branch=gate` per line). A missing or unreadable
 file is the defaults.
 
 migrations: every migration file the branch ADDS (merge-base(base, head)..head) in any `Migrations` folder,
@@ -38,7 +39,8 @@ import tempfile
 
 MIGRATION = re.compile(r"^(?:.*/)?Migrations/(\d{14})_([A-Za-z0-9_]+?)(?:\.Designer)?\.cs$")
 
-SETTINGS = {"ci_workflow": ".github/workflows/ci.yml", "land_train_cap": 6, "land_main_ci": True, "main_branch": "main"}
+SETTINGS = {"ci_workflow": ".github/workflows/ci.yml", "land_train_cap": 6, "land_main_ci": True, "main_branch": "main",
+            "promotion_chain": [], "promotion_gates": {}}
 
 TRANSIENT = [
     ("IncompleteRead", re.compile(r"\bIncompleteRead\b")),
@@ -160,7 +162,14 @@ def cmd_config(args):
             value = data[key]
     except (RuntimeError, OSError, ValueError):
         pass
-    print({True: "on", False: "off"}.get(value, value) if isinstance(value, bool) else value)
+    if isinstance(value, bool):
+        print("on" if value else "off")
+    elif isinstance(value, list):                 # one item per line
+        print("\n".join(str(x) for x in value if isinstance(x, str) and x.strip()))
+    elif isinstance(value, dict):                 # name=value per line
+        print("\n".join(f"{k}={v}" for k, v in value.items() if isinstance(v, str)))
+    else:
+        print(value)
     return 0
 
 

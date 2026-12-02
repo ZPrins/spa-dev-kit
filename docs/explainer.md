@@ -105,6 +105,24 @@ without reading a log:
 [land]   next: fix the failing tests above on the branch (the log has the full output), commit, and land again
 ```
 
+### After landing: promotion
+
+A team that releases from other branches than the one it lands on sets a chain, with its own branch
+names, for example `["dev", "test", "prod"]`. Changes land on the first. The others only move through
+`promote.sh`, forward, to a commit the branch before already has:
+
+```mermaid
+flowchart LR
+    W[worktree branches] -- land.sh: the gates --> D[dev]
+    D -- "promote.sh test: CI green on that commit" --> T[test]
+    T -- "promote.sh prod: a person's sign-off" --> P[prod]
+```
+
+Nothing is ever committed on `test` or `prod` directly, so `prod` holds exactly what was tested on
+`test`. Each promotion is recorded in the repository as a tag with the approval in its message.
+[The landing README](../landing/README.md#promoting-from-the-landing-branch-to-the-branches-you-release-from)
+has the commands and the rules.
+
 ### What a gate is
 
 A gate is one line of `scripts/landing/gates.conf`: a name, whether it is quick, and the command to

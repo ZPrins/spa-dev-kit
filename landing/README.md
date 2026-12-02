@@ -62,6 +62,54 @@ rebase sees nothing to do and the gates see code that was green. Squash against
 When undoing a commit is the change, name it in a commit message: `Reverts: <sha>`, one line per
 commit, or use `git revert`.
 
+## Promoting: from the landing branch to the branches you release from
+
+Some teams land on one branch and release from others: `dev`, then `test`, then `prod`, or whatever
+they call them. `promote.sh` moves each later branch forward to a commit the branch before it already
+has, and only when that step's condition is met. The later branches never get commits of their own,
+so what reaches the last one is exactly what was tested on the ones before.
+
+Set the chain once, with your own names, in `.claude/dev-kit.json`:
+
+```json
+{
+  "main_branch": "dev",
+  "promotion_chain": ["dev", "test", "prod"]
+}
+```
+
+| Command | What it does |
+|---|---|
+| `bash scripts/landing/promote.sh test` | Moves `test` to the tip of `dev` |
+| `bash scripts/landing/promote.sh prod --sign-off "UAT passed, approved by Sam, 3 March"` | Moves `prod` to the tip of `test` |
+| `bash scripts/landing/promote.sh test --commit <sha>` | Moves `test` to that commit of `dev`, not its tip |
+| `bash scripts/landing/promote.sh --status` | Shows where each branch is and how far behind |
+| `... --dry-run` | Checks everything, moves nothing |
+
+Each later branch has a gate:
+
+| Gate | Condition | Default for |
+|---|---|---|
+| `ci` | The hosted CI run for that commit, on the branch before, concluded success | The second branch of the chain |
+| `sign-off` | A person approved it, in `--sign-off "<what, by whom, when>"` | Every branch after the second |
+| `ci+sign-off` | Both | |
+| `none` | Only the rules below | |
+
+Change one with `"promotion_gates": { "test": "ci", "prod": "ci+sign-off" }`.
+
+Rules that hold whatever the gate:
+
+- **Forward only.** A branch moves to a commit that already contains everything it has. Never back,
+  never sideways, never forced.
+- **Only what the branch before has.** A commit that is not on the earlier branch cannot be promoted.
+- **A branch changed by hand is refused, never overwritten.** If someone pushed to `prod` directly,
+  `promote.sh` says so and stops. Land that change on the landing branch and promote it.
+- **Every promotion is recorded** as a tag, `promoted/<branch>/<time>-<sha>`, whose message holds the
+  gate, the CI run and the sign-off. `git tag -l 'promoted/prod/*'` is the release history.
+
+An agent does not write a sign-off of its own: the person who approved gives it. The `ci-green-guard`
+hook asks the user before any promotion, and refuses a push to a later branch typed by hand.
+
 ## Change classes
 
 Every commit declares exactly one. The class decides what you capture **before the first edit** and
@@ -107,6 +155,8 @@ there, the full train test does not yet.
    | Key | Default | Meaning |
    |---|---|---|
    | `main_branch` | `main` | The branch changes land on. Set `"dev"` when you land on `dev` and promote from there |
+   | `promotion_chain` | none | The branches a change is promoted through, in order, starting with `main_branch` |
+   | `promotion_gates` | `ci`, then `sign-off` | The condition for moving each later branch |
    | `ci_workflow` | `.github/workflows/ci.yml` | The hosted workflow whose runs on that branch count as CI |
    | `land_main_ci` | `true` | `false` when there is no hosted CI to ask |
    | `land_train_cap` | `6` | The most branches one train carries |
@@ -135,11 +185,14 @@ need a database never see a development or live one.
 | `land-record.py` | Writes down each train and each result, for a status panel or a later reader |
 | `land-lock.py` | The landing lock and the mark that a landing is alive; ends with its landing however that ends |
 | `land-env.sh` | What differs between Linux and Windows, settled once: which Python, path spelling, UTF-8 |
+| `promote.sh` | Moves the later branches of the chain forward, one gate at a time |
+| `check-promote.sh` | `promote.sh`'s own test, on throwaway repositories |
 | `check-land-train.sh` | The train's own test, on throwaway repositories with stub gates |
 
 ## Test the kit itself
 
 ```
 bash landing/check-land-train.sh
+bash landing/check-promote.sh
 for f in land-checks land-record land-summary check-landing-reverts; do python3 landing/$f.py --selftest | tail -1; done
 ```

@@ -47,7 +47,7 @@ see [Windows](#windows) first.
 |---|---|---|
 | `git-shared-checkout-guard` | Whole-tree `git stash`, `checkout .`, `reset --hard`, `clean`, `add -A` in a checkout several sessions share | |
 | `store-container-guard` | `compose down -v`, `docker rm` of a database container, `volume rm`/`prune` over its data | `compose down`, `--force-recreate`, stopping a database, a deploy or restore script |
-| `ci-green-guard` | A PR merge whose CI run is not green; a push to the main branch while its CI is red | Any push to the main branch typed by hand |
+| `ci-green-guard` | A PR merge whose CI run is not green; a push to the main branch while its CI is red; a push typed by hand to a later branch of the promotion chain | Any push to the main branch typed by hand; any promotion |
 | `gh-provenance-guard` | A `gh` comment, issue, PR or review whose body does not say who wrote it; an agent applying the go-ahead label | |
 
 A refusal names the reason and what to do instead. Each guard has a one-shot override prefix
@@ -98,6 +98,8 @@ design, observability, API design, security, tenancy, edge and gateway.
 | `repo` | from `git remote` | `owner/name` on GitHub |
 | `ci_workflow` | `.github/workflows/ci.yml` | The workflow whose conclusion counts as CI |
 | `pr_body_workflow` | none | A second workflow that must be green before a PR merge |
+| `promotion_chain` | none | The branches a change is promoted through, in order, under your own names: `["dev", "test", "prod"]`. See [promoting](landing/README.md#promoting-from-the-landing-branch-to-the-branches-you-release-from) |
+| `promotion_gates` | `ci`, then `sign-off` | The condition for moving each later branch of the chain |
 | `land_command` | `bash scripts/landing/land.sh` | What an agent is told to use instead of a hand-typed push |
 | `store_services` | common database names | Name fragments that mark a container or volume as a data store |
 | `deploy_scripts`, `restore_scripts` | `deploy.sh`, `restore.sh` | Scripts that restart the running stack |
@@ -162,6 +164,7 @@ The first should end in `OK`; the second should list 12 cards.
 python3 -m unittest discover -s plugin/hooks/tests
 for f in ci-green-guard gh-provenance-guard provenance shell_parse; do python3 plugin/hooks/$f.py --selftest | tail -1; done
 bash landing/check-land-train.sh
+bash landing/check-promote.sh
 for f in land-checks land-record land-summary check-landing-reverts; do python3 landing/$f.py --selftest | tail -1; done
 python3 landing-panel/bin/test_snapshot.py
 claude plugin test ./landing-panel

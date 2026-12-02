@@ -20,6 +20,11 @@ TWO RULES
       a separate workflow, because it re-runs when the description is edited, so the newest run for
       the head decides). Still running, red, cancelled or missing -> refused, with what was found.
 
+  promotion  (a team that lands on one branch and releases from others: `promotion_chain`)
+      A push to a later branch of the chain is REFUSED: those branches only move through
+      `promote.sh`, forward, to a commit the branch before already has. Running `promote.sh` ASKS:
+      a promotion is the user's decision each time.
+
   push to main  (`git push ... main`, `HEAD:main`, `--all`, or a bare push from the main branch)
       Refused while the main branch's latest COMPLETED CI run is red -- a `push` run, the only kind
       that is a verdict about the branch (MAIN_RUN_EVENTS). Cancelled runs are skipped: a
@@ -87,6 +92,9 @@ def pr_workflows(pr_body_path):
 
 PR_WORKFLOWS = pr_workflows(CHANGE_CLASS_PATH)
 MAIN = CONFIG["main_branch"]
+# The later branches of the promotion chain (test, prod, under whatever names): they move only through
+# promote.sh, which takes a commit the branch before already has and checks that step's gate.
+PROMOTED = tuple(b for b in CONFIG["promotion_chain"][1:] if isinstance(b, str) and b and b != CONFIG["main_branch"])
 # Used only when `git remote get-url origin` cannot be read. Empty means the lookup fails, which asks.
 DEFAULT_REPO = CONFIG["repo"]
 DOC = "a green run must mean the code executed, and nothing lands on a red line"
@@ -119,7 +127,7 @@ def segments(cmd):
     split refused it), and `"$(git push origin main)"` or `bash -c 'git push origin main'` is.
     """
     code, _ = strip_heredocs(cmd)
-    return shell_segments(code, lambda exe: exe in ("git", "gh"), f"{OVERRIDE}=1")
+    return shell_segments(code, lambda exe: exe in ("git", "gh") or exe.endswith("promote.sh"), f"{OVERRIDE}=1")
 
 
 def git_opts(toks):
@@ -142,8 +150,8 @@ def git_opts(toks):
 PUSH_VALUE_FLAGS = {"--repo", "--receive-pack", "--exec", "-o", "--push-option", "--signed"}
 
 
-def push_targets_main(rest, current_branch):
-    """True when `git push <rest>` would update refs/heads/main on the remote."""
+def push_destinations(rest, current_branch):
+    """The branches `git push <rest>` would update on the remote; {"*"} for every branch (--all, --mirror)."""
     positionals, flags, i = [], set(), 0
     while i < len(rest):
         t = rest[i]
@@ -156,21 +164,42 @@ def push_targets_main(rest, current_branch):
             positionals.append(t)
         i += 1
     if {"--all", "--mirror"} & flags:
-        return True
+        return {"*"}
     if {"--tags", "--delete", "-d"} & flags and len(positionals) <= 1:
-        return False
+        return set()
     refspecs = positionals[1:]
     if not refspecs:
         # `git push` / `git push origin`: pushes the current branch to its upstream.
-        return current_branch() == MAIN
+        return {current_branch()}
+    found = set()
     for spec in refspecs:
         spec = spec.lstrip("+")
         dst = spec.split(":", 1)[1] if ":" in spec else spec
-        if dst in (MAIN, f"refs/heads/{MAIN}"):
-            return True
-        if dst == "HEAD" and ":" not in spec and current_branch() == MAIN:
-            return True
-    return False
+        if dst == "HEAD" and ":" not in spec:
+            dst = current_branch()
+        found.add(dst[len("refs/heads/"):] if dst.startswith("refs/heads/") else dst)
+    return found
+
+
+def push_targets_main(rest, current_branch):
+    """True when `git push <rest>` would update the main branch on the remote."""
+    found = push_destinations(rest, current_branch)
+    return "*" in found or MAIN in found
+
+
+def push_targets_promoted(rest, current_branch):
+    """The later branch of the promotion chain that `git push <rest>` would move, or None."""
+    if not PROMOTED:
+        return None
+    found = push_destinations(rest, current_branch)
+    if "*" in found:
+        return PROMOTED[0]
+    return next((b for b in PROMOTED if b in found), None)
+
+
+def is_promotion(toks):
+    """A run of promote.sh that would move a branch (not --status, --dry-run or --help)."""
+    return exe_name(toks[0]).endswith("promote.sh") and not ({"--status", "--dry-run", "--help", "-h"} & set(toks[1:]))
 
 
 def pr_merge_number(toks):
@@ -330,9 +359,22 @@ def classify(toks, gh):
         if number is None:
             return None
         return check_merge(gh, number)
+    if exe.endswith("promote.sh"):
+        if not is_promotion(toks):
+            return None
+        target = next((t for t in toks[1:] if not t.startswith("-")), "the next branch")
+        return ("ask", f"This promotes to `{target}`: it moves that branch forward and records it. A promotion is the "
+                       "user's decision, each time. Say which commit, from which branch, and what its gate found; "
+                       "a `--sign-off` is the approving person's own words, never yours.")
     cwd, sub, rest = git_opts(toks)
     if sub != "push":
         return None
+    promoted = push_targets_promoted(rest, gh.current_branch)
+    if promoted:
+        return ("deny", f"`{promoted}` is a later branch of the promotion chain ({' -> '.join((MAIN,) + PROMOTED)}). It only moves "
+                        "forward to a commit the branch before it already has, through `promote.sh`, which checks that "
+                        "step's gate and records the promotion. A push typed by hand skips all of that. "
+                        f"Use `bash scripts/landing/promote.sh {promoted}`, or tell the user why not.")
     if cwd:
         # `git -C <dir> push`: the push is from that repository, so its CI decides, not the session's.
         gh.cwd = cwd
@@ -349,6 +391,8 @@ def verdict_for(cmd, gh_factory):
         if exe == "gh" and pr_merge_number(toks) is None:
             continue
         if exe == "git" and git_opts(toks)[1] != "push":
+            continue
+        if exe.endswith("promote.sh") and not is_promotion(toks):
             continue
         if approved:
             # The user authorised this one command in their own message; do not even ask GitHub.
